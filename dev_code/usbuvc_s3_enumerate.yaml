@@ -17,7 +17,11 @@ logger:
   baud_rate: 115200
 
 external_components:
-  - source: github://sunglee42/myESPhome@work
+  - source:
+      type: git
+      url: https://github.com/sunglee42/myESPhome.git
+      ref: work
+      path: dev_components
     components: [usbuvc_enum]
     refresh: 1d
 

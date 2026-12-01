@@ -1,6 +1,6 @@
 """Exercise the imported SCons script without an ESP32 toolchain.
 
-Run: python -m unittest discover -s components/usbuvc_version/tests -v
+Run: python -m unittest discover -s dev_components/usbuvc_version/tests -v
 """
 import contextlib
 import io

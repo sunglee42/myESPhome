@@ -20,8 +20,10 @@ logger:
 
 external_components:
   - source:
-      type: local
-      path: ..
+      type: git
+      url: https://github.com/sunglee42/myESPhome.git
+      ref: work
+      path: dev_components
     components: [usbuvc, usbuvc_version]
 
 usbuvc:

@@ -127,10 +127,10 @@ Python 會登記 `espressif/esp32-camera` 2.1.7 作為 **JPEG 轉換函式庫**�
 在儲存庫根目錄、啟用 ESPHome Python 環境後執行：
 
 ```sh
-python -m unittest discover -s components/usbuvc_version/tests -v
-esphome config components/usbuvc_version/example.yaml
-esphome compile --only-generate components/usbuvc_version/example.yaml
-esphome compile components/usbuvc_version/example.yaml
+python -m unittest discover -s dev_components/usbuvc_version/tests -v
+esphome config dev_components/usbuvc_version/example.yaml
+esphome compile --only-generate dev_components/usbuvc_version/example.yaml
+esphome compile dev_components/usbuvc_version/example.yaml
 ```
 
 建置腳本測試檢查七種預設模型、自訂模型與執行期模型；原生 C++ 測試檢查影像
@@ -140,7 +140,7 @@ esphome compile components/usbuvc_version/example.yaml
 
 ```sh
 ESP_JPEG_SOURCE_DIR=/path/to/idf-extra-components/esp_jpeg \
-  python -m unittest discover -s components/usbuvc_version/tests -v
+  python -m unittest discover -s dev_components/usbuvc_version/tests -v
 ```
 
 測試包含 480×320、320×240、缺少 DHT、RGB565 色彩順序、解析度／容量上限與

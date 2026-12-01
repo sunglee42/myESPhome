@@ -1,15 +1,15 @@
 # ESP32-S3 UVC 描述符枚舉
 
-搭配 `code/usbuvc_s3_enumerate.yaml` 使用。此元件獨立於 `usbuvc`，不開啟串流、不執行 UVC PROBE/COMMIT，也不宣告 ESPHome camera 實體。
+搭配 `dev_code/usbuvc_s3_enumerate.yaml` 使用。此元件獨立於 `usbuvc`，不開啟串流、不執行 UVC PROBE/COMMIT，也不宣告 ESPHome camera 實體。
 
 ## 執行
 
 設定檔會從 `github://sunglee42/myESPhome@work` 載入元件。於專案根目錄的 ESPHome 環境執行：
 
 ```sh
-esphome run code/usbuvc_s3_enumerate.yaml --device /dev/ttyUSB0
+esphome run dev_code/usbuvc_s3_enumerate.yaml --device /dev/ttyUSB0
 # 已燒錄時，僅監看：
-esphome logs code/usbuvc_s3_enumerate.yaml --device /dev/ttyUSB0
+esphome logs dev_code/usbuvc_s3_enumerate.yaml --device /dev/ttyUSB0
 ```
 
 使用實際序列埠名稱取代 `/dev/ttyUSB0`。鏡頭 D− 接 GPIO19、D+ 接 GPIO20，外部供應 5V 並共地。UART0 日誌預設 TX=GPIO43 / RX=GPIO44，使用獨立 USB-UART；不要將 5V 接至 GPIO。

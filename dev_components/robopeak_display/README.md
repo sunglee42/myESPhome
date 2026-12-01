@@ -4,7 +4,7 @@
 
 ## 第一次測試
 
-下載單一檔案 `code/robopeak_usb_display.yaml`，在存放 YAML 的目錄執行下列命令，把序列埠換成開發板的實際埠名。
+下載單一檔案 `dev_code/robopeak_usb_display.yaml`，在存放 YAML 的目錄執行下列命令，把序列埠換成開發板的實際埠名。
 
 ```sh
 esphome run robopeak_usb_display.yaml --device /dev/ttyUSB0
@@ -19,7 +19,7 @@ esphome run robopeak_usb_display.yaml --device /dev/ttyUSB0
 短片可以先用 FFmpeg 擷取少量畫格。以下在專案根目錄執行，取前一秒的兩幀。
 
 ```sh
-ffmpeg -i clip.mp4 -t 1 -vf 'fps=2,scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2' code/robopeak/clip-%02d.png
+ffmpeg -i clip.mp4 -t 1 -vf 'fps=2,scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2' dev_code/robopeak/clip-%02d.png
 ```
 
 將兩張 PNG 上傳到可直接讀取的 HTTPS 網址。以下網址假設你已將畫格上傳至此儲存庫的 `work` 分支。將範例 YAML 的 `image`、`robopeak_display` 兩區換成以下內容，重新編譯燒錄，就會循環播放。
@@ -27,11 +27,11 @@ ffmpeg -i clip.mp4 -t 1 -vf 'fps=2,scale=320:240:force_original_aspect_ratio=dec
 ```yaml
 image:
   - platform: file
-    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/code/robopeak/clip-01.png
+    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/dev_code/robopeak/clip-01.png
     id: clip_01
     type: RGB565
   - platform: file
-    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/code/robopeak/clip-02.png
+    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/dev_code/robopeak/clip-02.png
     id: clip_02
     type: RGB565
 

@@ -11,7 +11,7 @@ main src/ pass and we don't have to add it from a sibling directory.
 Model selection priority (first match wins):
   1. YAML `model_path:` -> the user's .espdl file (passed as
      -DUSBUVC_VERSION_USER_MODEL_PATH="..." in __init__.py)
-  2. components/usbuvc_version/models/*.espdl (any .espdl shipped with the
+  2. dev_components/usbuvc_version/models/*.espdl (any .espdl shipped with the
      component)
   3. Sibling usbuvc_version_detect/models/p4/yolo11_detect_s8_v1.espdl
      (the upstream P4 model, which is binary-compatible with S3 for
@@ -315,7 +315,7 @@ if not model_from_file:
         else:
             print(f"[Vision S3 Build] WARNING: model_path file not found: {user_model}")
 
-    # 2. Anything dropped in components/usbuvc_version/models/
+    # 2. Anything dropped in dev_components/usbuvc_version/models/
     if not candidates:
         own_dir = os.path.join(component_dir, "models")
         if os.path.isdir(own_dir):
@@ -346,7 +346,7 @@ if not model_from_file:
     if not candidates:
         sys.exit("[Vision S3 Build] FATAL: no .espdl model found for embedding.\n"
                  "  Either set `model_path:` in your YAML or drop a .espdl in\n"
-                 "  components/usbuvc_version/models/.")
+                 "  dev_components/usbuvc_version/models/.")
 
     model_path = candidates[0]
     embed_c = env.subst("$BUILD_DIR/usbuvc_version_model_embed.c")

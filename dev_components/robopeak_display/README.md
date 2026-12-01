@@ -1,6 +1,6 @@
 # ESP32-S3 透過 OTG 顯示圖片
 
-適用於 RoboPeak／DFRobot 2.8 吋 320 × 240 USB 顯示器（VID FCCF、PID A001）。使用 ESPHome 2026.10.2、ESP-IDF 與 ESP32-S3 原生 USB Host。範例使用 4 MB 快閃記憶體配置。圖片隨韌體寫入，元件從快閃記憶體讀取圖片，透過 4 KiB USB 傳輸緩衝區送出，不需要 PSRAM。
+適用於 RoboPeak／DFRobot 2.8 吋 320 × 240 USB 顯示器（VID FCCF、PID A001）。使用 ESPHome 2026.10.2、ESP-IDF 與 ESP32-S3 原生 USB Host。兩份範例預設 N16R8（16 MB Flash、8 MB 八線 PSRAM，80 MHz）。N32 請依板卡確認 Flash 介面與 PSRAM 型號，再將 `flash_size` 改為 `32MB` 並重新編譯。圖片隨韌體寫入，元件從快閃記憶體讀取圖片，透過 4 KiB USB 傳輸緩衝區送出。
 
 ## 第一次測試
 
@@ -41,3 +41,10 @@ robopeak_display:
 ```
 
 每幀的停留時間從該幀 USB 傳送完成後開始計算。每張全尺寸 RGB565 圖片佔用約 150 KiB 的韌體空間，適合短循環。此版本的輸入是內嵌圖片序列，功能範圍不含 MP4 即時解碼、網路投放或音訊。
+
+
+## 更新速度與實測
+
+兩份 YAML 的多幀播放間隔為 16 ms，從一張圖傳完後才開始計時。單張靜態圖每次送完後至少間隔一秒再刷新；觸控切換會優先重畫。純色預覽使用 3 bytes 的 FILL 指令，返回色卡才需要傳整張圖片。圖片仍使用原有 BITBLT 格式。
+
+用 UART0 的 DEBUG 日誌查看 `Frame 0 sent in … ms`。這是 ESP32 從開始提交該幀到處理 USB 完成事件的時間。測量多幀播放率時，取連續多筆完成日誌的時間戳，以完成間隔數除以總秒數。實際面板顯示延遲需在螢幕上觀察。

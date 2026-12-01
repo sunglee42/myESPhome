@@ -82,6 +82,7 @@ void RoboPeakDisplay::open_(uint8_t address) {
           packet_size_ = p[4];
           frame_ = byte_offset_ = 0;
           next_frame_ = millis();
+          if (touch_enabled_) configure_touch_(config);
           ESP_LOGI(TAG, "Display ready, OUT 0x%02X, packet %u bytes", endpoint_, packet_size_);
           return;
         }
@@ -94,10 +95,72 @@ void RoboPeakDisplay::open_(uint8_t address) {
   usb_host_device_close(client_, dev);
 }
 
+void RoboPeakDisplay::configure_touch_(const usb_config_desc_t *config) {
+  const auto *p = reinterpret_cast<const uint8_t *>(config);
+  size_t remaining = config->wTotalLength;
+  bool matching = false;
+  while (remaining >= 2 && p[0] >= 2 && p[0] <= remaining) {
+    if (p[1] == USB_B_DESCRIPTOR_TYPE_INTERFACE)
+      matching = p[0] >= 9 && p[2] == interface_ && p[3] == 0;
+    if (matching && p[1] == USB_B_DESCRIPTOR_TYPE_ENDPOINT && p[0] >= 7 &&
+        (p[2] & 0x80) && (p[3] & 3) == 3) {
+      unsigned size = p[4] | (unsigned(p[5]) << 8);
+      if (size >= 11 && size <= 64 && usb_host_transfer_alloc(size, 0, &touch_) == ESP_OK) {
+        touch_->device_handle = device_;
+        touch_->bEndpointAddress = p[2];
+        touch_->num_bytes = size;
+        touch_->callback = touch_done_;
+        touch_->context = this;
+        next_poll_ = millis();
+        ESP_LOGI(TAG, "Touch ready, IN 0x%02X", p[2]);
+        return;
+      }
+    }
+    remaining -= p[0];
+    p += p[0];
+  }
+  ESP_LOGW(TAG, "No usable touch status endpoint");
+}
+
+void RoboPeakDisplay::touch_done_(usb_transfer_t *t) {
+  auto *self = static_cast<RoboPeakDisplay *>(t->context);
+  self->touch_busy_ = false;
+  if (t->status != USB_TRANSFER_STATUS_COMPLETED) {
+    ESP_LOGW(TAG, "Touch transfer status %d", int(t->status));
+    self->next_poll_ = millis() + 500;
+    return;
+  }
+  self->next_poll_ = millis();
+  const uint8_t *p = t->data_buffer;
+  if (t->actual_num_bytes < 11 || p[0] != 0) return;
+  if (p[2] == 0) {
+    self->pressed_ = false;
+    return;
+  }
+  if (p[2] != 1 || self->pressed_) return;
+  self->pressed_ = true;
+  int32_t x, y;
+  memcpy(&x, p + 3, sizeof(x));  // Wire format and ESP32-S3 are little-endian.
+  memcpy(&y, p + 7, sizeof(y));
+  ESP_LOGI(TAG, "Touch x=%ld y=%ld", long(x), long(y));
+  if (self->preview_) {
+    self->preview_ = false;
+  } else {
+    auto *img = self->frames_[self->frame_];
+    if (x < 0 || y < 0 || x >= img->get_width() || y >= img->get_height()) return;
+    self->selected_ = img->get_pixel(x, y);
+    self->preview_ = true;
+  }
+  self->redraw_ = true;
+}
+
 void RoboPeakDisplay::loop() {
   usb_host_client_handle_events(client_, 0);
   if (disconnected_) {
-    if (in_flight_) return;
+    if (in_flight_ || touch_busy_) return;
+    if (touch_) usb_host_transfer_free(touch_);
+    touch_ = nullptr;
+    pressed_ = preview_ = redraw_ = false;
     usb_host_interface_release(client_, device_, interface_);
     usb_host_device_close(client_, device_);
     device_ = nullptr;
@@ -108,6 +171,19 @@ void RoboPeakDisplay::loop() {
     const uint8_t address = pending_address_;
     pending_address_ = 0;
     if (!device_) open_(address);
+  }
+  if (touch_ && !touch_busy_ && int32_t(millis() - next_poll_) >= 0) {
+    auto err = usb_host_transfer_submit(touch_);
+    touch_busy_ = err == ESP_OK;
+    if (!touch_busy_) {
+      ESP_LOGW(TAG, "Touch submit: %s", esp_err_to_name(err));
+      next_poll_ = millis() + 500;
+    }
+  }
+  if (redraw_ && !in_flight_) {
+    byte_offset_ = 0;
+    next_frame_ = millis();
+    redraw_ = false;
   }
   if (device_ && !in_flight_ && int32_t(millis() - next_frame_) >= 0)
     send_chunk_();
@@ -155,7 +231,8 @@ void RoboPeakDisplay::send_chunk_() {
       const unsigned pixel = byte_offset_ / 2;
       const int x = pixel % WIDTH, y = pixel / WIDTH;
       Color c = Color::BLACK;
-      if (x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
+      if (preview_) c = selected_;
+      else if (x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
       // Linux fb_var_screeninfo specifies red at bit 0 and blue at bit 11.
       uint16_t bgr = ((c.b & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.r >> 3);
       dst[used++] = byte_offset_ & 1 ? bgr >> 8 : bgr & 0xff;

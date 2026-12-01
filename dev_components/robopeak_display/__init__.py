@@ -12,6 +12,7 @@ Display = cg.esphome_ns.namespace("robopeak_display").class_("RoboPeakDisplay", 
 CONFIG_SCHEMA = cv.All(
     cv.Schema({
         cv.GenerateID(): cv.declare_id(Display),
+        cv.Optional("touch_preview", default=False): cv.boolean,
         cv.Required("frames"): cv.All(cv.ensure_list(cv.use_id(image.Image_)), cv.Length(min=1)),
         cv.Optional("frame_interval", default="1s"): cv.positive_time_period_milliseconds,
     }).extend(cv.COMPONENT_SCHEMA),
@@ -24,3 +25,4 @@ async def to_code(config):
     for frame in config["frames"]:
         cg.add(var.add_frame(await cg.get_variable(frame)))
     cg.add(var.set_interval_ms(config["frame_interval"].total_milliseconds))
+    cg.add(var.set_touch_preview(config["touch_preview"]))

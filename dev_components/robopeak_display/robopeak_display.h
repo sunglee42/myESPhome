@@ -11,6 +11,7 @@ class RoboPeakDisplay : public Component {
  public:
   void add_frame(image::Image *frame) { frames_.push_back(frame); }
   void set_interval_ms(uint32_t ms) { interval_ = ms; }
+  void set_touch_preview(bool enabled) { touch_enabled_ = enabled; }
   void setup() override;
   void loop() override;
 
@@ -18,6 +19,12 @@ class RoboPeakDisplay : public Component {
   static void library_task_(void *);
   static void client_event_(const usb_host_client_event_msg_t *, void *);
   static void transfer_done_(usb_transfer_t *);
+  void configure_touch_(const usb_config_desc_t *config);
+  static void touch_done_(usb_transfer_t *transfer);
+  usb_transfer_t *touch_{};
+  bool touch_enabled_{}, touch_busy_{}, pressed_{}, preview_{}, redraw_{};
+  Color selected_{};
+  uint32_t next_poll_{};
   void open_(uint8_t address);
   void send_chunk_();
   void retry_frame_();

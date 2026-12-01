@@ -12,14 +12,12 @@ logger:
   hardware_uart: UART0
 
 external_components:
-  - source:
-      type: local
-      path: ../components
+  - source: github://sunglee42/myESPhome@work
     components: [robopeak_display]
 
 image:
   - platform: file
-    file: robopeak/test-card.png
+    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/code/robopeak/test-card.png
     id: test_card
     type: RGB565
 

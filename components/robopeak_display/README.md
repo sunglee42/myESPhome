@@ -4,17 +4,17 @@
 
 ## 第一次測試
 
-在專案根目錄執行下列命令，把序列埠換成開發板的實際埠名。
+下載單一檔案 `code/robopeak_usb_display.yaml`，在存放 YAML 的目錄執行下列命令，把序列埠換成開發板的實際埠名。
 
 ```sh
-esphome run code/robopeak_usb_display.yaml --device /dev/ttyUSB0
+esphome run robopeak_usb_display.yaml --device /dev/ttyUSB0
 ```
 
 用板子的 USB-UART 埠燒錄與看 UART0 日誌，再將已供電的螢幕接到原生 OTG 埠。若兩種功能共用一個插座，燒錄後換接螢幕，另用 UART0 看日誌。預期先看到 `USB FCCF:A001` 和 `Display ready`，第一張圖為紅、綠、藍、白四欄及黃色外框。日誌中的 `Frame 0 sent` 表示 USB 傳輸完成。拔插螢幕後，播放清單會從第一張重新開始。
 
 ## 換圖和播放短動畫
 
-用自己的 320 × 240 PNG 替換 `code/robopeak/test-card.png`，重新編譯並燒錄。小圖靠左上顯示，空白處填黑，大圖超出範圍的部分會裁掉。
+將 YAML 的 `image.file` 改為自己的 320 × 240 PNG 直連網址，重新編譯並燒錄。小圖靠左上顯示，空白處填黑，大圖超出範圍的部分會裁掉。
 
 短片可以先用 FFmpeg 擷取少量畫格。以下在專案根目錄執行，取前一秒的兩幀。
 
@@ -22,16 +22,16 @@ esphome run code/robopeak_usb_display.yaml --device /dev/ttyUSB0
 ffmpeg -i clip.mp4 -t 1 -vf 'fps=2,scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2' code/robopeak/clip-%02d.png
 ```
 
-將範例 YAML 的 `image`、`robopeak_display` 兩區換成以下內容，重新編譯燒錄，就會循環播放。
+將兩張 PNG 上傳到可直接讀取的 HTTPS 網址。以下網址假設你已將畫格上傳至此儲存庫的 `work` 分支。將範例 YAML 的 `image`、`robopeak_display` 兩區換成以下內容，重新編譯燒錄，就會循環播放。
 
 ```yaml
 image:
   - platform: file
-    file: robopeak/clip-01.png
+    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/code/robopeak/clip-01.png
     id: clip_01
     type: RGB565
   - platform: file
-    file: robopeak/clip-02.png
+    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/code/robopeak/clip-02.png
     id: clip_02
     type: RGB565
 

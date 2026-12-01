@@ -158,6 +158,7 @@ void RoboPeakDisplay::loop() {
   usb_host_client_handle_events(client_, 0);
   if (disconnected_) {
     if (in_flight_ || touch_busy_) return;
+    fast_loop_.stop();
     if (touch_) usb_host_transfer_free(touch_);
     touch_ = nullptr;
     pressed_ = preview_ = redraw_ = false;
@@ -190,6 +191,7 @@ void RoboPeakDisplay::loop() {
 }
 
 void RoboPeakDisplay::retry_frame_() {
+  fast_loop_.stop();
   byte_offset_ = 0;
   next_frame_ = millis() + 500;
 }
@@ -206,10 +208,11 @@ void RoboPeakDisplay::transfer_done_(usb_transfer_t *t) {
     }
     self->retry_frame_();
   } else if (self->byte_offset_ == FRAME_BYTES) {
-    ESP_LOGD(TAG, "Frame %u sent", unsigned(self->frame_));
+    self->fast_loop_.stop();
+    ESP_LOGD(TAG, "Frame %u sent in %u ms", unsigned(self->frame_), unsigned(millis() - self->frame_start_));
     self->frame_ = (self->frame_ + 1) % self->frames_.size();
     self->byte_offset_ = 0;
-    self->next_frame_ = millis() + self->interval_;
+    self->next_frame_ = millis() + (self->frames_.size() == 1 ? std::max(self->interval_, uint32_t(1000)) : self->interval_);
   }
 }
 
@@ -217,6 +220,19 @@ void RoboPeakDisplay::send_chunk_() {
   const auto *image = frames_[frame_];
   auto *dst = transfer_->data_buffer;
   size_t used = 0;
+  if (byte_offset_ == 0) {
+    frame_start_ = millis();
+    fast_loop_.start();
+  }
+  if (preview_) {
+    // Protocol FILL: start, clear dirty, 16-bit little-endian BGR565.
+    uint16_t color = ((selected_.b & 0xf8) << 8) | ((selected_.g & 0xfc) << 3) | (selected_.r >> 3);
+    dst[0] = 0xc1;
+    dst[1] = color & 0xff;
+    dst[2] = color >> 8;
+    used = 3;
+    byte_offset_ = FRAME_BYTES;
+  }
   while (used < CHUNK && byte_offset_ < FRAME_BYTES) {
     const size_t start = used;
     if (byte_offset_ == 0) {
@@ -228,14 +244,14 @@ void RoboPeakDisplay::send_chunk_() {
       dst[used++] = 0x02;
     }
     while (used - start < packet_size_ && byte_offset_ < FRAME_BYTES) {
-      const unsigned pixel = byte_offset_ / 2;
-      const int x = pixel % WIDTH, y = pixel / WIDTH;
-      Color c = Color::BLACK;
-      if (preview_) c = selected_;
-      else if (x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
-      // Linux fb_var_screeninfo specifies red at bit 0 and blue at bit 11.
-      uint16_t bgr = ((c.b & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.r >> 3);
-      dst[used++] = byte_offset_ & 1 ? bgr >> 8 : bgr & 0xff;
+      if ((byte_offset_ & 1) == 0) {
+        const unsigned pixel = byte_offset_ / 2;
+        const int x = pixel % WIDTH, y = pixel / WIDTH;
+        Color c = Color::BLACK;
+        if (x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
+        pixel_word_ = ((c.b & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.r >> 3);
+      }
+      dst[used++] = byte_offset_ & 1 ? pixel_word_ >> 8 : pixel_word_ & 0xff;
       ++byte_offset_;
     }
   }

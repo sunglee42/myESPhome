@@ -3,6 +3,7 @@
 #include "esphome/components/image/image.h"
 #include "esphome/core/component.h"
 #include "usb/usb_host.h"
+#include "esphome/core/helpers.h"
 #include <vector>
 
 namespace esphome::robopeak_display {
@@ -36,6 +37,9 @@ class RoboPeakDisplay : public Component {
   uint8_t pending_address_{}, endpoint_{}, interface_{}, packet_size_{};
   bool disconnected_{}, in_flight_{};
   size_t frame_{}, byte_offset_{};
+  HighFrequencyLoopRequester fast_loop_;
+  uint16_t pixel_word_{};
+  uint32_t frame_start_{};
   uint32_t interval_{1000}, next_frame_{};
 };
 }  // namespace esphome::robopeak_display

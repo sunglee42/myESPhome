@@ -3,10 +3,16 @@ esphome:
 
 esp32:
   board: esp32-s3-devkitc-1
+  flash_size: 16MB  # N16R8; N32: change to 32MB to use the full flash.
   framework:
     type: esp-idf
     advanced:
       include_builtin_idf_components: [usb]
+
+# R8 is 8 MB octal PSRAM. On N32 boards confirm the RAM type separately.
+psram:
+  mode: octal
+  speed: 80MHz
 
 logger:
   hardware_uart: UART0
@@ -27,4 +33,4 @@ image:
 
 robopeak_display:
   frames: [test_card]
-  frame_interval: 1s
+  frame_interval: 16ms  # Pause after each completed frame in a slideshow.

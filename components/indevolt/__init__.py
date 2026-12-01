@@ -1,6 +1,6 @@
 """Native ESPHome component for INDEVOLT plug & play batteries over their local HTTP "OpenData" API.
 
-Models: SolidFlex 2000 / PowerFlex 2000 ("Gen2") and BK1600 / BK1600 Ultra ("Gen1").
+Models: SolidFlex / PowerFlex 2000, 3000 and SolidFlex 1200 ("Gen2") and BK1600 / BK1600 Ultra ("Gen1").
 
 Protocol reference: the official Home Assistant integration https://github.com/INDEVOLT/homeassistant-indevolt
 (indevolt_api.py). The device exposes a small JSON-RPC-like API on its own IP, port 8080:
@@ -67,6 +67,9 @@ GEN2 = "gen2"
 MODELS = {
     "SF2000": GEN2,
     "PF2000": GEN2,
+    "SF3000": GEN2,  # SolidFlex 3000 (CMS-SF3000)
+    "PF3000": GEN2,  # PowerFlex 3000 (CMS-SP3000)
+    "SF1200": GEN2,  # SolidFlex 1200 (CMS-SF1200)
     "BK1600": GEN1,
     "BK1600_ULTRA": GEN1,
 }
@@ -80,6 +83,13 @@ MAX_REALTIME_POWER = 10800
 GEN_DEFAULTS = {
     GEN2: (2400, 2400, 50),
     GEN1: (1200, 800, 0),
+}
+
+# Per-model overrides of the (max charge, max discharge, min power) defaults above.
+# SolidFlex 3000: up to 3000 W AC with expansion modules (1000 W alone), charging up to 3000 W (Indevolt datasheet).
+MODEL_DEFAULTS = {
+    "SF3000": (3000, 3000, 50),
+    "PF3000": (3000, 3000, 50),
 }
 
 
@@ -139,7 +149,7 @@ def make_final_validate(entries_fn):
         for entry in entries_fn(config):
             label, points = entry[0], entry[1]
             if gen not in points:
-                other = "SolidFlex/PowerFlex 2000 (model SF2000/PF2000)" if gen == GEN1 else "BK1600 / BK1600 Ultra"
+                other = "SolidFlex/PowerFlex (model SF2000/PF2000/SF3000/PF3000/SF1200)" if gen == GEN1 else "BK1600 / BK1600 Ultra"
                 raise cv.Invalid(f"'{label}' is not available on model {model}; it only exists on {other}.")
         return config
 
@@ -192,7 +202,9 @@ def named_list(item_schema, max_items, noun, example):
 # ---------------------------------------------------------------------------
 def _apply_model_defaults(config):
     config = dict(config)
-    charge, discharge, min_power = GEN_DEFAULTS[model_generation(config[CONF_MODEL])]
+    charge, discharge, min_power = MODEL_DEFAULTS.get(
+        config[CONF_MODEL], GEN_DEFAULTS[model_generation(config[CONF_MODEL])]
+    )
     config.setdefault(CONF_MAX_CHARGE_POWER, charge)
     config.setdefault(CONF_MAX_DISCHARGE_POWER, discharge)
     config.setdefault(CONF_MIN_POWER, min_power)

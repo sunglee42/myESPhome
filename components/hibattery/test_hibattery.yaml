@@ -1,0 +1,161 @@
+# Hoymiles HiBattery 4020 X: test of the package code/device_hibattery.yaml
+substitutions:
+  name: test_hibattery
+  my_hours: '23'
+  my_minute: '59'
+  my_second: '59'
+
+esphome:
+  name: ${name}
+  min_version: 2026.7.0
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+  actions:
+    # Send a day plan from Home Assistant (JSON array of slots of the Hoymiles protocol)
+    - action: send_tou_day_plan
+      variables:
+        day_index: int
+        payload: string
+      then:
+        - hibattery.send_tou_day_plan:
+            id: hib
+            day_index: !lambda "return day_index;"
+            payload: !lambda "return payload;"
+    - action: send_tou_week_plan
+      variables:
+        payload: string
+      then:
+        - hibattery.send_tou_week_plan:
+            id: hib
+            payload: !lambda "return payload;"
+
+ota:
+  - platform: esphome
+
+debug:
+  update_interval: 5s
+
+time:
+  - platform: sntp
+    id: my_time
+
+packages:
+  hibattery_1:
+    url: https://github.com/SeByDocKy/myESPhome
+    ref: main
+    refresh: 0s
+    files:
+      - path: 'code/device_hibattery.yaml'
+        vars:
+          hibattery_name: 'hib'
+          hibattery_id: 'hib'
+          hibattery_device_id: 'MSA-280000000000'   # identifier seen in the MQTT topics
+          hibattery_setpoint_refresh: '10s'
+          hibattery_offline_timeout: '30s'
+          hibattery_max_power: '2500'
+
+# Time-of-use plans, merged with the hub declared by the package
+hibattery:
+  tou_plans:
+    - name: "Self consumption"
+      slots:
+        - {start: "00:00", end: "24:00", mode: self_consumption, soc: 10, power: 800}
+    - name: "Night charge"
+      slots:
+        - {start: "00:00", end: "06:00", mode: forced_charge, soc: 90, power: 1000}
+        - {start: "06:00", end: "24:00", mode: self_consumption, soc: 10, power: 800}
+
+select:
+  - platform: hibattery
+    hibattery_id: hib
+    tou_plan:
+      name: ${name}_hib_tou_plan
+
+button:
+  - platform: hibattery
+    hibattery_id: hib
+    send_tou_plan:
+      name: ${name}_hib_send_tou_plan
+
+# Sliders to try the float outputs of the package by hand
+number:
+  - platform: template
+    name: ${name}_hib_discharge_level
+    min_value: 0
+    max_value: 100
+    step: 1
+    optimistic: true
+    set_action:
+      - output.set_level:
+          id: hib_discharge_power
+          level: !lambda "return x / 100.0f;"
+  - platform: template
+    name: ${name}_hib_charge_level
+    min_value: 0
+    max_value: 100
+    step: 1
+    optimistic: true
+    set_action:
+      - output.set_level:
+          id: hib_charge_power
+          level: !lambda "return x / 100.0f;"
+  - platform: template
+    name: ${name}_hib_max_output_level
+    min_value: 0
+    max_value: 100
+    step: 1
+    optimistic: true
+    set_action:
+      - output.set_level:
+          id: hib_max_output_power
+          level: !lambda "return x / 100.0f;"
+
+sensor:
+  - platform: wifi_signal
+    name: ${name}_wifi_power
+    id: wifi_power
+    update_interval: 5s
+
+  - platform: uptime
+    id: uptime_sec
+
+  - platform: debug
+    free:
+      name: ${name}_heap_free
+    loop_time:
+      name: ${name}_loop_time
+
+text_sensor:
+  - platform: template
+    name: ${name}_uptime
+    lambda: |-
+      int seconds = (id(uptime_sec).state);
+      int days = seconds / (24 * 3600);
+      seconds = seconds % (24 * 3600);
+      int hours = seconds / 3600;
+      seconds = seconds % 3600;
+      int minutes = seconds /  60;
+      seconds = seconds % 60;
+      if ( days ) {
+        return { (std::to_string(days) +"d " + std::to_string(hours) +"h " + std::to_string(minutes) +"m "+ std::to_string(seconds) +"s ").c_str() };
+      } else if ( hours ) {
+        return { (std::to_string(hours) +"h " + std::to_string(minutes) +"m "+ std::to_string(seconds) +"s ").c_str() };
+      } else if ( minutes ) {
+        return { (std::to_string(minutes) +"m "+ std::to_string(seconds) +"s ").c_str() };
+      } else {
+        return { (std::to_string(seconds) +"s ").c_str() };
+      }
+    icon: mdi:clock-start
+    update_interval: 113s

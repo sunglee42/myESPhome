@@ -161,8 +161,10 @@ References:
     (`0x0028`, by contrast, is persisted). It is also reported to allow a true 0% output
     ([home-assistant discussion #3354](https://github.com/orgs/home-assistant/discussions/3354),
     SUN-M200G4-EU-Q0). **Confirmed in field testing by several users**: it
-    behaves as described, with the same unit/scale and range as `0x0028`
-    (1 %/unit, 0-120), and its value is lost after an inverter restart. No
+    behaves as described, with the same 0-120 % range as `0x0028` but a
+    **different unit: 0.01 %/unit** (raw 10000 = 100 %, raw 12000 = 120 %;
+    `0x0028` is 1 %/unit). The component multiplies the percentage by 100
+    before writing it. Its value is lost after an inverter restart. No
     redundant-write filtering is applied to it (it is RAM only, nothing to
     wear). In Deye's older public Modbus document (rev. V118) address 53 is
     listed as "Hardware Matching", which does not match this observed
@@ -188,7 +190,7 @@ References:
   `power_non_persistent` (`0x0035`) and `register_0x37_persistent` (`0x0037`)
   publish the register values the inverter actually holds, read on every poll
   from the block that is already fetched (no extra network traffic). `0x0028`
-  and `0x0035` are published as-is, in %; `0x0037` is published as the **raw** register value (8000-12000,
+  is published as-is, in %, `0x0035` is converted from its 0.01 % unit to %; `0x0037` is published as the **raw** register value (8000-12000,
   default 10000), with no unit. Handy to log what really happens after a
   write or an inverter restart -- notably to confirm that `0x0035` is lost and
   `0x0028`/`0x0037` are kept. Name them with a `_state` suffix so they don't
@@ -254,9 +256,18 @@ diagnostic aid, but no longer used for model detection.
   address is always the low word.
 - **Registers `0x0035` (`power_non_persistent`) and `0x0037`
   (`register_0x37_persistent`)**: implemented from the author's Ghidra
-  analysis of a decompiled Deye G4 micro-inverter firmware, then **confirmed
-  in field testing by several users** (see the write-path section). Whether
-  they exist/work on GEN3 units has not been reported.
+  analysis of a decompiled Deye G4 micro-inverter firmware, then **fully
+  validated in field testing by a user with six inverters**: `number` and
+  `output` entities for both power registers behave correctly, including
+  raising the power back up after lowering it (this is what exposed the
+  `0x0035` unit, **0.01 %/unit**, see the write-path section). Whether they
+  exist/work on GEN3 units has not been reported.
+- **Boot-time writes**: a `fan: speed` restoring its state through
+  `output_combined` drives the deyemi outputs during *its own* `setup()`,
+  possibly before the deyemi hub has been set up. The hub's job queues are
+  created on demand, so such an early write is queued and sent once the
+  background task starts (previously this crashed in a boot loop with
+  `xQueueGenericSend` assert). Field-validated: no more crashes.
 - **`sn` mechanism**: the *requirement* (real logger serial, not
   the inverter's) is confirmed for GEN4 by real users (see the warning
   above); *why* the default of `0` gets rejected, and whether GEN3 behaves

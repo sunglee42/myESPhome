@@ -1,0 +1,43 @@
+# ESP32-S3 透過 OTG 顯示圖片
+
+適用於 RoboPeak／DFRobot 2.8 吋 320 × 240 USB 顯示器（VID FCCF、PID A001）。使用 ESPHome 2026.10.2、ESP-IDF 與 ESP32-S3 原生 USB Host。範例使用 4 MB 快閃記憶體配置。圖片隨韌體寫入，元件從快閃記憶體讀取圖片，透過 4 KiB USB 傳輸緩衝區送出，不需要 PSRAM。
+
+## 第一次測試
+
+在專案根目錄執行下列命令，把序列埠換成開發板的實際埠名。
+
+```sh
+esphome run code/robopeak_usb_display.yaml --device /dev/ttyUSB0
+```
+
+用板子的 USB-UART 埠燒錄與看 UART0 日誌，再將已供電的螢幕接到原生 OTG 埠。若兩種功能共用一個插座，燒錄後換接螢幕，另用 UART0 看日誌。預期先看到 `USB FCCF:A001` 和 `Display ready`，第一張圖為紅、綠、藍、白四欄及黃色外框。日誌中的 `Frame 0 sent` 表示 USB 傳輸完成。拔插螢幕後，播放清單會從第一張重新開始。
+
+## 換圖和播放短動畫
+
+用自己的 320 × 240 PNG 替換 `code/robopeak/test-card.png`，重新編譯並燒錄。小圖靠左上顯示，空白處填黑，大圖超出範圍的部分會裁掉。
+
+短片可以先用 FFmpeg 擷取少量畫格。以下在專案根目錄執行，取前一秒的兩幀。
+
+```sh
+ffmpeg -i clip.mp4 -t 1 -vf 'fps=2,scale=320:240:force_original_aspect_ratio=decrease,pad=320:240:(ow-iw)/2:(oh-ih)/2' code/robopeak/clip-%02d.png
+```
+
+將範例 YAML 的 `image`、`robopeak_display` 兩區換成以下內容，重新編譯燒錄，就會循環播放。
+
+```yaml
+image:
+  - platform: file
+    file: robopeak/clip-01.png
+    id: clip_01
+    type: RGB565
+  - platform: file
+    file: robopeak/clip-02.png
+    id: clip_02
+    type: RGB565
+
+robopeak_display:
+  frames: [clip_01, clip_02]
+  frame_interval: 200ms
+```
+
+每幀的停留時間從該幀 USB 傳送完成後開始計算。每張全尺寸 RGB565 圖片佔用約 150 KiB 的韌體空間，適合短循環。此版本的輸入是內嵌圖片序列，功能範圍不含 MP4 即時解碼、網路投放或音訊。

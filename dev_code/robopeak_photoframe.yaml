@@ -1,0 +1,69 @@
+# Replace these URLs and rebuild to change the four photos. 4:3 images fit best.
+substitutions:
+  red_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png"
+  green_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/coffee.png"
+  blue_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/rocket.jpg"
+  white_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/chelsea.png"
+
+esphome:
+  name: robopeak-photoframe
+
+esp32:
+  board: esp32-s3-devkitc-1
+  flash_size: 16MB  # N16R8; N32: change to 32MB to use the full flash.
+  framework:
+    type: esp-idf
+    advanced:
+      include_builtin_idf_components: [usb]
+
+# R8 is 8 MB octal PSRAM. On N32 boards confirm the RAM type separately.
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: UART0
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/sunglee42/myESPhome.git
+      ref: work
+      path: dev_components
+    refresh: 0s
+    components: [robopeak_display]
+
+image:
+  - platform: file
+    file: https://raw.githubusercontent.com/sunglee42/myESPhome/work/dev_code/robopeak/test-card.png
+    id: test_card
+    type: RGB565
+
+  - platform: file
+    file: "${red_url}"
+    id: photo_red
+    resize: 320x240
+    type: RGB565
+
+  - platform: file
+    file: "${green_url}"
+    id: photo_green
+    resize: 320x240
+    type: RGB565
+
+  - platform: file
+    file: "${blue_url}"
+    id: photo_blue
+    resize: 320x240
+    type: RGB565
+
+  - platform: file
+    file: "${white_url}"
+    id: photo_white
+    resize: 320x240
+    type: RGB565
+
+robopeak_display:
+  frames: [test_card]
+  frame_interval: 16ms  # Pause after each completed frame in a slideshow.
+  touch_photos: [photo_red, photo_green, photo_blue, photo_white]

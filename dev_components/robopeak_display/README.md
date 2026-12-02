@@ -48,3 +48,7 @@ robopeak_display:
 兩份 YAML 的多幀播放間隔為 16 ms，從一張圖傳完後才開始計時。單張靜態圖每次送完後至少間隔一秒再刷新；觸控切換會優先重畫。純色預覽使用 3 bytes 的 FILL 指令，返回色卡才需要傳整張圖片。圖片仍使用原有 BITBLT 格式。
 
 用 UART0 的 DEBUG 日誌查看 `Frame 0 sent in … ms`。這是 ESP32 從開始提交該幀到處理 USB 完成事件的時間。測量多幀播放率時，取連續多筆完成日誌的時間戳，以完成間隔數除以總秒數。實際面板顯示延遲需在螢幕上觀察。
+
+## 四色觸控相框
+
+下載 [robopeak_photoframe.yaml](../../dev_code/robopeak_photoframe.yaml)。在檔案頂部的 `substitutions` 設定 `red_url`、`green_url`、`blue_url`、`white_url`，依序對應色卡由左至右的四個色欄。使用可直接下載的圖片網址，建議 4:3。ESPHome 會在建置時下載並內嵌圖片；改網址後須重新編譯、燒錄。點選色欄後照片會縮放填滿 320 × 240；放開後再點照片任意位置即可返回色卡。

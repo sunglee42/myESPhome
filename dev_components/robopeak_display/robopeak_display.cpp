@@ -148,7 +148,13 @@ void RoboPeakDisplay::touch_done_(usb_transfer_t *t) {
   } else {
     auto *img = self->frames_[self->frame_];
     if (x < 0 || y < 0 || x >= img->get_width() || y >= img->get_height()) return;
-    self->selected_ = img->get_pixel(x, y);
+    if (!self->photos_.empty()) {
+      // The test card has four 80px columns above the footer.
+      if (x <= 0 || x >= 319 || y <= 0 || y >= 180) return;
+      self->photo_index_ = unsigned(x) / 80;
+    } else {
+      self->selected_ = img->get_pixel(x, y);
+    }
     self->preview_ = true;
   }
   self->redraw_ = true;
@@ -217,14 +223,15 @@ void RoboPeakDisplay::transfer_done_(usb_transfer_t *t) {
 }
 
 void RoboPeakDisplay::send_chunk_() {
-  const auto *image = frames_[frame_];
+  const bool showing_photo = preview_ && !photos_.empty();
+  const auto *image = showing_photo ? photos_[photo_index_] : frames_[frame_];
   auto *dst = transfer_->data_buffer;
   size_t used = 0;
   if (byte_offset_ == 0) {
     frame_start_ = millis();
     fast_loop_.start();
   }
-  if (preview_) {
+  if (preview_ && !showing_photo) {
     // Protocol FILL: start, clear dirty, 16-bit little-endian BGR565.
     uint16_t color = ((selected_.b & 0xf8) << 8) | ((selected_.g & 0xfc) << 3) | (selected_.r >> 3);
     dst[0] = 0xc1;
@@ -248,7 +255,9 @@ void RoboPeakDisplay::send_chunk_() {
         const unsigned pixel = byte_offset_ / 2;
         const int x = pixel % WIDTH, y = pixel / WIDTH;
         Color c = Color::BLACK;
-        if (x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
+        if (showing_photo)
+          c = image->get_pixel(x * image->get_width() / WIDTH, y * image->get_height() / HEIGHT);
+        else if (x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
         pixel_word_ = ((c.b & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.r >> 3);
       }
       dst[used++] = byte_offset_ & 1 ? pixel_word_ >> 8 : pixel_word_ & 0xff;

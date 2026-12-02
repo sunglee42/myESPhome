@@ -6,8 +6,6 @@ substitutions:
   white_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/chelsea.png"
 
 esphome:
-  libraries:
-    - pngle=https://github.com/kikuchan/pngle.git#v1.1.0
   name: robopeak-photoframe
 
 esp32:

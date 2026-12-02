@@ -1,4 +1,4 @@
-# Replace these URLs and rebuild to change the four photos. 4:3 images fit best.
+# Initial defaults only. Edit the four Photo URL entities in Home Assistant after installation.
 substitutions:
   red_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/astronaut.png"
   green_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/coffee.png"
@@ -6,6 +6,8 @@ substitutions:
   white_url: "https://raw.githubusercontent.com/scikit-image/scikit-image/v0.24.0/skimage/data/chelsea.png"
 
 esphome:
+  libraries:
+    - pngle=https://github.com/kikuchan/pngle.git#v1.1.0
   name: robopeak-photoframe
 
 esp32:
@@ -39,31 +41,148 @@ image:
     id: test_card
     type: RGB565
 
-  - platform: file
-    file: "${red_url}"
+  - platform: online_image
     id: photo_red
+    url: "${red_url}"
+    format: AUTO
     resize: 320x240
     type: RGB565
+    update_interval: never
+    on_download_finished:
+      - lambda: 'id(downloading) = false;'
+    on_error:
+      - lambda: 'id(downloading) = false;'
+      - logger.log: "Photo download failed: red"
 
-  - platform: file
-    file: "${green_url}"
+  - platform: online_image
     id: photo_green
+    url: "${green_url}"
+    format: AUTO
     resize: 320x240
     type: RGB565
+    update_interval: never
+    on_download_finished:
+      - lambda: 'id(downloading) = false;'
+    on_error:
+      - lambda: 'id(downloading) = false;'
+      - logger.log: "Photo download failed: green"
 
-  - platform: file
-    file: "${blue_url}"
+  - platform: online_image
     id: photo_blue
+    url: "${blue_url}"
+    format: AUTO
     resize: 320x240
     type: RGB565
+    update_interval: never
+    on_download_finished:
+      - lambda: 'id(downloading) = false;'
+    on_error:
+      - lambda: 'id(downloading) = false;'
+      - logger.log: "Photo download failed: blue"
 
-  - platform: file
-    file: "${white_url}"
+  - platform: online_image
     id: photo_white
+    url: "${white_url}"
+    format: AUTO
     resize: 320x240
     type: RGB565
+    update_interval: never
+    on_download_finished:
+      - lambda: 'id(downloading) = false;'
+    on_error:
+      - lambda: 'id(downloading) = false;'
+      - logger.log: "Photo download failed: white"
 
 robopeak_display:
   frames: [test_card]
   frame_interval: 16ms  # Pause after each completed frame in a slideshow.
   touch_photos: [photo_red, photo_green, photo_blue, photo_white]
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  on_connect:
+    - lambda: 'id(pending) = 15;'
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+http_request:
+  timeout: 15s
+
+globals:
+  - id: pending
+    type: uint8_t
+    initial_value: '15'
+  - id: downloading
+    type: bool
+    initial_value: 'false'
+
+text:
+
+  - platform: template
+    name: "Red Photo URL"
+    id: url_red
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: "${red_url}"
+    pattern: 'https?://.+'
+    on_value:
+      - lambda: 'id(pending) |= 1 << 0;'
+
+  - platform: template
+    name: "Green Photo URL"
+    id: url_green
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: "${green_url}"
+    pattern: 'https?://.+'
+    on_value:
+      - lambda: 'id(pending) |= 1 << 1;'
+
+  - platform: template
+    name: "Blue Photo URL"
+    id: url_blue
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: "${blue_url}"
+    pattern: 'https?://.+'
+    on_value:
+      - lambda: 'id(pending) |= 1 << 2;'
+
+  - platform: template
+    name: "White Photo URL"
+    id: url_white
+    mode: text
+    optimistic: true
+    restore_value: true
+    initial_value: "${white_url}"
+    pattern: 'https?://.+'
+    on_value:
+      - lambda: 'id(pending) |= 1 << 3;'
+
+# Coalesce edits and decode one photo at a time to limit peak RAM.
+interval:
+  - interval: 1s
+    then:
+      - if:
+          condition: wifi.connected
+          then:
+            - lambda: |-
+                if (id(downloading) || !id(pending)) return;
+                online_image::OnlineImage *photos[] = {id(photo_red), id(photo_green), id(photo_blue), id(photo_white)};
+                text::Text *urls[] = {id(url_red), id(url_green), id(url_blue), id(url_white)};
+                for (unsigned i = 0; i < 4; ++i) {
+                  if (!(id(pending) & (1 << i))) continue;
+                  id(pending) &= ~(1 << i);
+                  const auto &url = urls[i]->state;
+                  if (!(url.starts_with("https://") || url.starts_with("http://"))) continue;
+                  id(downloading) = true;
+                  photos[i]->set_url(url);
+                  photos[i]->update();
+                  break;
+                }

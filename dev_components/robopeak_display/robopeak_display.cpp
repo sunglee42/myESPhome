@@ -255,9 +255,9 @@ void RoboPeakDisplay::send_chunk_() {
         const unsigned pixel = byte_offset_ / 2;
         const int x = pixel % WIDTH, y = pixel / WIDTH;
         Color c = Color::BLACK;
-        if (showing_photo)
+        if (showing_photo && image->get_data_start() && image->get_width() > 0 && image->get_height() > 0)
           c = image->get_pixel(x * image->get_width() / WIDTH, y * image->get_height() / HEIGHT);
-        else if (x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
+        else if (!showing_photo && x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
         pixel_word_ = ((c.b & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.r >> 3);
       }
       dst[used++] = byte_offset_ & 1 ? pixel_word_ >> 8 : pixel_word_ & 0xff;

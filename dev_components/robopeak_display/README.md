@@ -51,4 +51,6 @@ robopeak_display:
 
 ## 四色觸控相框
 
-下載 [robopeak_photoframe.yaml](../../dev_code/robopeak_photoframe.yaml)。在檔案頂部的 `substitutions` 設定 `red_url`、`green_url`、`blue_url`、`white_url`，依序對應色卡由左至右的四個色欄。使用可直接下載的圖片網址，建議 4:3。ESPHome 會在建置時下載並內嵌圖片；改網址後須重新編譯、燒錄。點選色欄後照片會縮放填滿 320 × 240；放開後再點照片任意位置即可返回色卡。
+下載 [robopeak_photoframe.yaml](../../dev_code/robopeak_photoframe.yaml)。首次安裝前，在 ESPHome 的 secrets.yaml 設定 wifi_ssid、wifi_password、api_encryption_key（32 bytes 的 Base64 金鑰）。把裝置加入 Home Assistant 的 ESPHome 整合後，編輯 Red、Green、Blue、White Photo URL 四個文字實體。貼上 ESP32 可直接存取的圖片網址後送出，裝置會下載並更新該色欄，無須再燒錄。建議使用 4:3 的 PNG 或一般 JPEG，最長網址為 255 字元。
+
+網址會保存於裝置，圖片緩存在 RAM。重新開機或 Wi-Fi 重新連線時會重新下載。圖片尚未載入時該色欄預覽為黑色，再點一下可回到色卡。失敗時可在日誌查看色欄名稱並重新送出網址。

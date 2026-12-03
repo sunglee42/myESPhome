@@ -1,0 +1,151 @@
+# Fetch the independent trial components directly from GitHub.
+# Tested configuration schema: ESPHome 2026.10.2.
+external_components:
+  - source:
+      type: git
+      url: https://github.com/sunglee42/myESPhome
+      ref: work
+      path: dev_components
+    components: [usbuvc_trial, uvc_trial_web_server]
+    refresh: 0s
+
+esphome:
+  name: camera-uvc-36-trial
+  friendly_name: CameraUVC-36 Trial
+  min_version: 2026.10.2
+
+esp32:
+  variant: ESP32S3
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    advanced:
+      flash_chip: boya
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+logger:
+  level: INFO
+  # External UART0 is useful for crash logs if your board exposes it.
+  # hardware_uart: UART0
+
+ota:
+  - platform: esphome
+
+usbuvc_trial:
+  id: my_webcam
+  name: USB Camera Trial
+  vid: 0x349C
+  pid: 0x3307
+  uvc_stream_index: 0
+  resolution: 480X320
+  # 0 selects the camera's default native FPS for this resolution.
+  # Output FPS is controlled independently by Camera Max FPS below.
+  fps: 0
+  max_framerate: 1 fps
+  idle_framerate: 0.1 fps
+  frame_buffer_count: 3
+  urb_count: 3
+  urb_size: 10240
+  # Reserve the same buffer size for both resolutions. Format switching in
+  # the UVC driver does not resize the buffers allocated when opening.
+  # This is a compressed JPEG limit, not width * height * bytes-per-pixel.
+  frame_size_max: 524288
+  transfer_max_size: 2048
+  start_streaming_at_init: true
+  downsampling_factor: 1
+  connect_timeout: 5s
+  on_stream_start:
+    - logger.log:
+        level: INFO
+        format: UVC viewer started
+  on_stream_stop:
+    - logger.log:
+        level: INFO
+        format: UVC viewer stopped; idle capture remains active
+
+select:
+  - platform: template
+    name: Camera Max FPS
+    id: camera_max_fps
+    icon: mdi:video
+    optimistic: true
+    restore_value: false
+    initial_option: "1"
+    options:
+      - "25"
+      - "15"
+      - "5"
+      - "1"
+      - "0.1"
+    set_action:
+      - lambda: |-
+          const float fps = strtof(x.c_str(), nullptr);
+          id(my_webcam).set_max_update_interval(
+              static_cast<uint32_t>(1000.0f / fps));
+          ESP_LOGI("camera", "Output FPS limit: %.1f; idle remains 0.1 fps", fps);
+
+  - platform: template
+    name: Camera Resolution
+    id: camera_resolution
+    icon: mdi:aspect-ratio
+    optimistic: false
+    restore_value: false
+    initial_option: "480x320"
+    options:
+      - "1280x720"
+      - "480x320"
+    set_action:
+      - lambda: |-
+          // @0fps uses this resolution's native default FPS.
+          // Publish only after the driver accepts the requested format.
+          if (id(my_webcam).action_change_format(x + "@0fps")) {
+            id(camera_resolution).publish_state(x);
+          } else {
+            ESP_LOGW("camera", "Resolution rejected: %s; selection unchanged", x.c_str());
+          }
+
+text_sensor:
+  - platform: usbuvc_trial
+    name: Camera Supported MJPEG Modes
+    usbuvc_trial_id: my_webcam
+    entity_category: diagnostic
+
+sensor:
+  - platform: wifi_signal
+    name: WiFi Signal dB
+    id: wifi_signal_db
+    update_interval: 120s
+    entity_category: diagnostic
+
+  - platform: copy
+    source_id: wifi_signal_db
+    name: WiFi Signal Percent
+    filters:
+      - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
+    unit_of_measurement: "%"
+    entity_category: diagnostic
+    device_class: ""
+
+  - platform: internal_temperature
+    id: cpu_temp
+    name: CPU Temperature
+    update_interval: 60s
+    entity_category: diagnostic
+
+uvc_trial_web_server:
+  - port: 8080
+    mode: stream
+  - port: 8081
+    mode: snapshot
+
+web_server:
+  port: 555
+  version: 3
+  local: true

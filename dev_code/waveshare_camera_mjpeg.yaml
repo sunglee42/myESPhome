@@ -1,0 +1,321 @@
+substitutions:
+  image_1_default_url: "http://192.168.4.30:8081/"
+  image_2_default_url: "http://example.com/snapshot.jpg"
+  stream_default_url: "http://192.168.4.30:8081/stream"
+
+esphome:
+  name: waveshare-camera-mjpeg
+  friendly_name: Waveshare Camera MJPEG
+  min_version: "2026.11.0"
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+psram:
+  mode: octal
+  speed: 80MHz
+logger:
+api:
+ota:
+  - platform: esphome
+wifi:
+  networks:
+    - ssid: !secret wifi_ssid_phone
+      password: !secret wifi_password_ap
+      priority: 10
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      priority: 5
+  on_connect:
+    - if:
+        condition:
+          lambda: return !id(video_mode);
+        then:
+          - script.execute: refresh_snapshot
+http_request:
+
+external_components:
+  - source:
+      type: local
+      path: ../dev_components
+    components: [online_video]
+
+i2c:
+  - id: bus_a
+    sda: GPIO13
+    scl: GPIO14
+    scan: true
+spi:
+  clk_pin: GPIO11
+  mosi_pin: GPIO12
+
+globals:
+  - id: show_image_2
+    type: bool
+    initial_value: 'false'
+  - id: video_mode
+    type: bool
+    initial_value: 'false'
+
+text:
+  - platform: template
+    id: image_url_1
+    name: "圖片 1 網址"
+    mode: text
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "${image_1_default_url}"
+    max_length: 255
+    on_value:
+      - if:
+          condition:
+            lambda: return !id(show_image_2);
+          then:
+            - script.execute: refresh_snapshot
+  - platform: template
+    id: image_url_2
+    name: "圖片 2 網址"
+    mode: text
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "${image_2_default_url}"
+    max_length: 255
+    on_value:
+      - if:
+          condition:
+            lambda: return id(show_image_2);
+          then:
+            - script.execute: refresh_snapshot
+  - platform: template
+    id: stream_url
+    name: "MJPEG 串流網址"
+    mode: text
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: "${stream_default_url}"
+    max_length: 255
+    on_value:
+      - lambda: |-
+          if (id(video_mode)) id(camera_video).set_stream_url(x.c_str());
+
+binary_sensor:
+  - platform: gpio
+    id: boot_key
+    internal: true
+    pin:
+      number: GPIO0
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - lambda: |-
+          if (!id(video_mode) && id(camera_video).set_stream_url(id(stream_url).state.c_str())) {
+            id(video_mode) = true;
+            id(camera_snapshot).release();
+            id(camera_video).start();
+          }
+  - platform: gpio
+    id: image_key
+    internal: true
+    pin:
+      number: GPIO18
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - button.press: toggle_image
+
+button:
+  - platform: template
+    id: toggle_image
+    name: "切換圖片"
+    icon: mdi:image-multiple
+    on_press:
+      - lambda: |-
+          if (id(video_mode)) {
+            id(video_mode) = false;
+            id(camera_video).stop();
+          } else {
+            id(show_image_2) = !id(show_image_2);
+          }
+      - script.execute: refresh_snapshot
+
+script:
+  - id: refresh_snapshot
+    mode: restart
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - lambda: return !id(video_mode);
+          then:
+            - online_image.release: camera_snapshot
+            - online_image.set_url:
+                id: camera_snapshot
+                url: !lambda |-
+                  return id(show_image_2) ? id(image_url_2).state : id(image_url_1).state;
+                update: true
+interval:
+  - interval: 60s
+    then:
+      - if:
+          condition:
+            and:
+              - wifi.connected:
+              - lambda: return !id(video_mode);
+          then:
+            - component.update: camera_snapshot
+
+image:
+  - platform: online_image
+    id: camera_snapshot
+    url: "${image_1_default_url}"
+    format: JPEG
+    type: GRAYSCALE
+    resize: 400x300
+    update_interval: never
+    on_download_finished:
+      - if:
+          condition:
+            lambda: return !id(video_mode);
+          then:
+            - component.update: camera_display
+    on_error:
+      - logger.log: "圖片下載失敗"
+
+online_video:
+  id: camera_video
+  url: "${stream_default_url}"
+  resize: 480x320
+  fit: contain
+  autostart: false
+  max_fps: 25
+  on_frame:
+    - if:
+        condition:
+          lambda: return id(video_mode);
+        then:
+          - component.update: camera_display
+
+display:
+  - platform: st7305
+    model: WAVESHARE-400X300
+    id: camera_display
+    update_interval: never
+    auto_clear_enabled: false
+    lambda: |-
+      static constexpr uint8_t bayer[4][4] = {
+        {0, 8, 2, 10}, {12, 4, 14, 6},
+        {3, 11, 1, 9}, {15, 7, 13, 5}
+      };
+      static const auto lut = [] {
+        std::array<uint8_t, 256> table{};
+        for (int i = 0; i < 256; ++i) {
+          float v = fmaxf(0, fminf(255, (i - 127.5f) * 1.25f + 127.5f));
+          table[i] = fminf(255, powf(v / 255, 0.60f) * 255 + 15);
+        }
+        return table;
+      }();
+      const bool video = id(video_mode);
+      esphome::image::Image *src;
+      if (video) src = id(camera_video);
+      else src = id(camera_snapshot);
+      int w = video ? 400 : src->get_width();
+      int h = video ? 267 : src->get_height();
+      int left = (it.get_width() - w) / 2;
+      int top = (it.get_height() - h) / 2;
+      it.fill(Color::WHITE);
+      for (int y = 0; y < h; ++y) {
+        int sy = video ? y * 320 / 267 : y;
+        for (int x = 0; x < w; ++x) {
+          auto c = src->get_pixel(video ? x * 6 / 5 : x, sy);
+          int gray = video ? (77 * c.r + 150 * c.g + 29 * c.b) >> 8 : c.r;
+          if (lut[gray] < 8 + 16 * bayer[y % 4][x % 4])
+            it.draw_pixel_at(left + x, top + y, Color::BLACK);
+        }
+      }
+
+sensor:
+  - platform: internal_temperature
+    name: "ESP32 溫度"
+    id: esp_temp
+    icon: mdi:temperature-celsius
+    update_interval: 60s
+  - platform: wifi_signal
+    disabled_by_default: true
+    name: "接受訊號強度(RSSI)"
+    id: wifi_signal_db
+    update_interval: 300s
+    icon: mdi:signal-distance-variant
+  - platform: copy
+    source_id: wifi_signal_db
+    id: wifi_signal_percent
+    name: "WiFi 訊號強度"
+    filters:
+      - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
+    unit_of_measurement: "%"
+    entity_category: diagnostic
+    device_class: ""
+    icon: mdi:wifi-settings
+  - platform: shtcx
+    address: 0x70
+    i2c_id: bus_a
+    update_interval: 30s
+    temperature:
+      name: Temperature
+      id: temp_sensor
+    humidity:
+      name: Humidity
+      id: hum_sensor
+  - platform: adc
+    id: bat_voltage
+    name: Battery Voltage
+    pin: GPIO4
+    attenuation: 12db
+    update_interval: 30s
+    filters:
+      - multiply: 3.0
+  - platform: copy
+    source_id: bat_voltage
+    id: bat_level
+    name: Battery Level
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    device_class: battery
+    filters:
+      - sliding_window_moving_average:
+          window_size: 20
+          send_every: 2
+      - calibrate_linear:
+          method: exact
+          datapoints:
+            - 2.920 -> 0.0
+            - 3.080 -> 5.0
+            - 3.200 -> 10.0
+            - 3.330 -> 15.0
+            - 3.420 -> 20.0
+            - 3.480 -> 25.0
+            - 3.530 -> 30.0
+            - 3.590 -> 35.0
+            - 3.640 -> 40.0
+            - 3.680 -> 45.0
+            - 3.720 -> 50.0
+            - 3.760 -> 55.0
+            - 3.800 -> 60.0
+            - 3.840 -> 65.0
+            - 3.880 -> 70.0
+            - 3.930 -> 75.0
+            - 3.970 -> 80.0
+            - 3.986 -> 85.0
+            - 3.994 -> 90.0
+            - 4.020 -> 95.0
+            - 4.100 -> 100.0
+      - clamp:
+          min_value: 0
+          max_value: 100

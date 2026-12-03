@@ -41,6 +41,7 @@ external_components:
       ref: work
       path: dev_components
     components: [online_video]
+    refresh: 0s
 
 i2c:
   - id: bus_a

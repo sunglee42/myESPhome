@@ -36,8 +36,10 @@ http_request:
 
 external_components:
   - source:
-      type: local
-      path: ../dev_components
+      type: git
+      url: https://github.com/sunglee42/myESPhome.git
+      ref: work
+      path: dev_components
     components: [online_video]
 
 i2c:

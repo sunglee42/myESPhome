@@ -15,6 +15,17 @@ namespace usbuvc_trial {
 
 static const char *const TAG = "usbuvc_trial";
 
+// Prefer the flash-aware name API; retain compatibility with ESPHome 2026.10.
+template<typename T>
+static auto camera_log_name(T *camera, int) -> decltype(camera->get_log_name()) {
+  return camera->get_log_name();
+}
+template<typename T>
+static const LogString *camera_log_name(T *camera, long) {
+  return reinterpret_cast<const LogString *>(camera->get_name().c_str());
+}
+
+
 // ===========================================================================
 // Constantes dépendantes de la cible
 //
@@ -353,9 +364,9 @@ void UsbUvcCamera::dump_config() {
       "USB UVC Camera:\n"
       "  Cible           : %s\n"
       "  Name            : %s\n"
-      "  USB VID:PID     : 0x%04X:0x%04X  stream_idx=%lu\n"
+      "  USB VID:PID     : 0x%04X:0x%04X  stream_idx=%u\n"
       "  Resolution      : %ux%u @ %u fps\n"
-      "  Max interval    : %u ms\n"
+      "  Max interval    : %lu ms\n"
       "  Idle interval   : %lu ms\n"
       "  Frame buffers   : %u   URBs: %u x %lu B\n"
       "  Task USB lib    : prio=%u  stack=%u B\n"
@@ -370,13 +381,13 @@ void UsbUvcCamera::dump_config() {
 #else
       "ESP32 (USB FS)",
 #endif
-      this->get_name().c_str(),
-      this->vid_, this->pid_, this->uvc_stream_index_,
+      LOG_STR_ARG(camera_log_name(this, 0)),
+      (unsigned)this->vid_, (unsigned)this->pid_, (unsigned)this->uvc_stream_index_,
       this->width_, this->height_, this->fps_,
-      this->max_update_interval_,
-      this->idle_update_interval_,
+      (unsigned long)this->max_update_interval_,
+      (unsigned long)this->idle_update_interval_,
       this->frame_buffer_count_,
-      this->urb_count_, this->urb_size_,
+      this->urb_count_, (unsigned long)this->urb_size_,
       (unsigned)USB_LIB_TASK_PRIO,  (unsigned)USB_LIB_TASK_STACK,
       (unsigned)UVC_TASK_PRIO,       (unsigned)UVC_CONNECT_TASK_STACK,
       (unsigned)this->downsampling_factor_);
@@ -669,7 +680,7 @@ void UsbUvcCamera::publish_format_list_from_cache_() {
   std::vector<std::string> opts;
   char buf[32];
   for (const auto &e : entries) {
-    snprintf(buf, sizeof(buf), "%ux%u@%lufps", e.w, e.h, e.fps);
+    snprintf(buf, sizeof(buf), "%ux%u@%lufps", (unsigned)e.w, (unsigned)e.h, (unsigned long)e.fps);
     opts.push_back(buf);
     ESP_LOGI(TAG, "  MJPEG: %s", buf);
   }

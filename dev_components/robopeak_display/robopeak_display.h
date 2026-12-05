@@ -5,6 +5,7 @@
 #include "usb/usb_host.h"
 #include "esphome/core/helpers.h"
 #include <vector>
+#include <functional>
 
 namespace esphome::robopeak_display {
 
@@ -14,6 +15,11 @@ class RoboPeakDisplay : public Component {
   void set_interval_ms(uint32_t ms) { interval_ = ms; }
   void add_photo(image::Image *photo) { photos_.push_back(photo); }
   void set_touch_preview(bool enabled) { touch_enabled_ = enabled; }
+  void set_stream(std::function<const uint16_t *()> take, std::function<void()> toggle) {
+    take_frame_ = std::move(take);
+    toggle_stream_ = std::move(toggle);
+    touch_enabled_ = true;
+  }
   void setup() override;
   void loop() override;
 
@@ -33,6 +39,9 @@ class RoboPeakDisplay : public Component {
   void send_chunk_();
   void retry_frame_();
 
+  std::function<const uint16_t *()> take_frame_;
+  std::function<void()> toggle_stream_;
+  const uint16_t *stream_pixels_{};
   std::vector<image::Image *> frames_;
   usb_host_client_handle_t client_{};
   usb_device_handle_t device_{};

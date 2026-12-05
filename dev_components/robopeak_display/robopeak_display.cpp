@@ -143,6 +143,10 @@ void RoboPeakDisplay::touch_done_(usb_transfer_t *t) {
   memcpy(&x, p + 3, sizeof(x));  // Wire format and ESP32-S3 are little-endian.
   memcpy(&y, p + 7, sizeof(y));
   ESP_LOGI(TAG, "Touch x=%ld y=%ld", long(x), long(y));
+  if (self->toggle_stream_) {
+    self->toggle_stream_();
+    return;
+  }
   if (self->preview_) {
     self->preview_ = false;
   } else {
@@ -216,13 +220,19 @@ void RoboPeakDisplay::transfer_done_(usb_transfer_t *t) {
   } else if (self->byte_offset_ == FRAME_BYTES) {
     self->fast_loop_.stop();
     ESP_LOGD(TAG, "Frame %u sent in %u ms", unsigned(self->frame_), unsigned(millis() - self->frame_start_));
-    self->frame_ = (self->frame_ + 1) % self->frames_.size();
+    if (!self->take_frame_) self->frame_ = (self->frame_ + 1) % self->frames_.size();
     self->byte_offset_ = 0;
-    self->next_frame_ = millis() + (self->frames_.size() == 1 ? std::max(self->interval_, uint32_t(1000)) : self->interval_);
+    self->next_frame_ = self->stream_pixels_ ? millis() : millis() + (self->frames_.size() == 1 ? std::max(self->interval_, uint32_t(1000)) : self->interval_);
   }
 }
 
 void RoboPeakDisplay::send_chunk_() {
+  if (take_frame_ && byte_offset_ == 0) {
+    auto *next = take_frame_();
+    if (next) stream_pixels_ = next;
+    else if (stream_pixels_) return;
+
+  }
   const bool showing_photo = preview_ && !photos_.empty();
   const auto *image = showing_photo ? photos_[photo_index_] : frames_[frame_];
   auto *dst = transfer_->data_buffer;
@@ -253,12 +263,16 @@ void RoboPeakDisplay::send_chunk_() {
     while (used - start < packet_size_ && byte_offset_ < FRAME_BYTES) {
       if ((byte_offset_ & 1) == 0) {
         const unsigned pixel = byte_offset_ / 2;
+        if (stream_pixels_) {
+          pixel_word_ = stream_pixels_[pixel];
+        } else {
         const int x = pixel % WIDTH, y = pixel / WIDTH;
         Color c = Color::BLACK;
         if (showing_photo && image->get_data_start() && image->get_width() > 0 && image->get_height() > 0)
           c = image->get_pixel(x * image->get_width() / WIDTH, y * image->get_height() / HEIGHT);
         else if (!showing_photo && x < image->get_width() && y < image->get_height()) c = image->get_pixel(x, y);
         pixel_word_ = ((c.b & 0xf8) << 8) | ((c.g & 0xfc) << 3) | (c.r >> 3);
+        }
       }
       dst[used++] = byte_offset_ & 1 ? pixel_word_ >> 8 : pixel_word_ & 0xff;
       ++byte_offset_;

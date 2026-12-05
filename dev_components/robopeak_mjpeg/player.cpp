@@ -41,69 +41,95 @@ static UINT output(JDEC *jd, void *block, JRECT *rect) {
   return 1;
 }
 
+// Five rows per glyph, three bits per row. Draw into an unpublished buffer.
+static void draw_badge(uint16_t *pixels, bool live) {
+  static constexpr uint8_t live_text[][5] = {
+      {4,4,4,4,7}, {7,2,2,2,7}, {5,5,5,5,2}, {7,4,6,4,7}};
+  static constexpr uint8_t still_text[][5] = {
+      {7,4,7,1,7}, {7,2,2,2,2}, {7,2,2,2,7}, {4,4,4,4,7}, {4,4,4,4,7}};
+  auto glyphs = live ? live_text : still_text;
+  for (unsigned y = 4; y < 20; ++y)
+    std::fill_n(pixels + y * W + 4, 44, 0);
+  for (unsigned i = 0; i < (live ? 4u : 5u); ++i)
+    for (unsigned y = 0; y < 10; ++y)
+      for (unsigned x = 0; x < 6; ++x)
+        if (glyphs[i][y / 2] & (4 >> (x / 2)))
+          pixels[(7 + y) * W + 7 + 8 * i + x] = 0xffff;
+}
+
 void Player::attach(robopeak_display::RoboPeakDisplay *display) {
   display->set_stream([this]() { return take(); }, [this]() { toggle(); });
 }
 void Player::toggle() {
   std::lock_guard<std::mutex> guard(lock_);
-  slot_ ^= 1;
+  live_ = !live_;
+  badge_dirty_ = true;
   ready_ = false;
   ++generation_;
-  ESP_LOGI("robopeak_mjpeg", "Stream %u selected", slot_ + 1);
+  ESP_LOGI("robopeak_mjpeg", "Mode: %s", live_ ? "LIVE" : "STILL");
 }
-void Player::set_url(unsigned slot, const std::string &url) {
-  if (slot >= 2) return;
+void Player::set_url(const std::string &url) {
   std::lock_guard<std::mutex> guard(lock_);
-  if (url == urls_[slot]) return;
-  urls_[slot] = url;
-  if (slot == slot_) {
-    ready_ = false;
-    ++generation_;
-  }
+  if (url == url_) return;
+  url_ = url;
+  ready_ = false;
+  ++generation_;
 }
 const uint16_t *Player::take() {
   std::lock_guard<std::mutex> guard(lock_);
-  if (!ready_) return nullptr;
+  if (!front_ || !pending_ || (!ready_ && !badge_dirty_)) return nullptr;
+  if (!ready_) std::copy_n(front_, W * H, pending_);
+  draw_badge(pending_, live_);
+  badge_dirty_ = false;
   std::swap(front_, pending_);
   ready_ = false;
   return front_;
 }
 void Player::setup() {
   for (auto ptr : {&front_, &pending_, &back_})
-    *ptr = static_cast<uint16_t *>(heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    *ptr = static_cast<uint16_t *>(heap_caps_calloc(W * H, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   jpeg_ = static_cast<uint8_t *>(heap_caps_malloc(LIMIT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!front_ || !pending_ || !back_ || !jpeg_ ||
       xTaskCreate([](void *ctx) { static_cast<Player *>(ctx)->run(); }, "mjpeg", 16384, this, 2, nullptr) != pdPASS) {
     free(front_); free(pending_); free(back_); free(jpeg_);
+    front_ = pending_ = back_ = nullptr;
     mark_failed();
   }
 }
 void Player::run() {
   for (;;) {
     unsigned gen;
+    bool live;
     std::string url;
     {
       std::lock_guard<std::mutex> guard(lock_);
       gen = generation_.load();
-      url = urls_[slot_];
+      url = url_;
+      live = live_;
     }
-    if (url.starts_with("http://") || url.starts_with("https://")) receive(url, gen);
+    if (url.starts_with("http://") || url.starts_with("https://")) {
+      if (receive(url, gen, live) && !live) {
+        while (generation_.load() == gen) vTaskDelay(pdMS_TO_TICKS(100));
+        continue;
+      }
+    }
     for (int i = 0; i < 20 && generation_.load() == gen; ++i) vTaskDelay(pdMS_TO_TICKS(100));
   }
 }
-void Player::receive(const std::string &url, unsigned gen) {
+bool Player::receive(const std::string &url, unsigned gen, bool live) {
   esp_http_client_config_t cfg{};
   cfg.url = url.c_str();
   cfg.timeout_ms = 2500;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
   auto client = esp_http_client_init(&cfg);
-  if (!client) return;
+  if (!client) return false;
+  bool captured = false;
   if (esp_http_client_open(client, 0) == ESP_OK) {
     esp_http_client_fetch_headers(client);
     unsigned used = 0;
     uint8_t prev = 0, buffer[2048];
     alignas(4) uint8_t work[4096];
-    while (generation_.load() == gen && esp_http_client_get_status_code(client) == 200) {
+    while ((live || !captured) && generation_.load() == gen && esp_http_client_get_status_code(client) == 200) {
       int n = esp_http_client_read(client, reinterpret_cast<char *>(buffer), sizeof(buffer));
       if (n <= 0) break;
       for (int i = 0; i < n; ++i) {
@@ -124,6 +150,8 @@ void Player::receive(const std::string &url, unsigned gen) {
               if (generation_.load() == gen) {
                 std::swap(back_, pending_);
                 ready_ = true;
+                captured = true;
+                if (!live) break;
               }
             }
             used = 0;
@@ -135,5 +163,6 @@ void Player::receive(const std::string &url, unsigned gen) {
     }
   }
   esp_http_client_cleanup(client);
+  return captured;
 }
 }

@@ -53,18 +53,12 @@ api:
 
 text:
   - platform: template
+    # Keep the original ID to restore the previously saved first stream URL.
+    id: mjpeg_stream_1_url
     name: "MJPEG Stream 1 URL"
     mode: text
     optimistic: true
     restore_value: true
     pattern: 'https?://.+'
     on_value:
-      - lambda: 'id(player).set_url(0, x);'
-  - platform: template
-    name: "MJPEG Stream 2 URL"
-    mode: text
-    optimistic: true
-    restore_value: true
-    pattern: 'https?://.+'
-    on_value:
-      - lambda: 'id(player).set_url(1, x);'
+      - lambda: 'id(player).set_url(x);'

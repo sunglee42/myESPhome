@@ -1,4 +1,5 @@
 #include "player.h"
+#include "esphome/components/network/util.h"
 #include "esphome/core/log.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
@@ -96,8 +97,16 @@ void Player::setup() {
     mark_failed();
   }
 }
+void Player::loop() {
+  // Wi-Fi state belongs to the ESPHome loop. A restored URL can arrive before lwIP starts.
+  network_ready_.store(network::is_connected());
+}
 void Player::run() {
   for (;;) {
+    if (!network_ready_.load()) {
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
     unsigned gen;
     bool live;
     std::string url;
@@ -129,7 +138,7 @@ bool Player::receive(const std::string &url, unsigned gen, bool live) {
     unsigned used = 0;
     uint8_t prev = 0, buffer[2048];
     alignas(4) uint8_t work[4096];
-    while ((live || !captured) && generation_.load() == gen && esp_http_client_get_status_code(client) == 200) {
+    while (network_ready_.load() && (live || !captured) && generation_.load() == gen && esp_http_client_get_status_code(client) == 200) {
       int n = esp_http_client_read(client, reinterpret_cast<char *>(buffer), sizeof(buffer));
       if (n <= 0) break;
       for (int i = 0; i < n; ++i) {

@@ -11,6 +11,7 @@ class Player : public Component {
   // Older YAML used two slots. Keep the first URL during migration.
   void set_url(unsigned slot, const std::string &url) { if (slot == 0) set_url(url); }
   void setup() override;
+  void loop() override;
  protected:
   void toggle();
   const uint16_t *take();
@@ -20,6 +21,7 @@ class Player : public Component {
   std::string url_;
   bool live_{true};
   bool badge_dirty_{true};
+  std::atomic<bool> network_ready_{false};
   std::atomic<unsigned> generation_{0};
   uint16_t *front_{}, *pending_{}, *back_{};
   bool ready_{};

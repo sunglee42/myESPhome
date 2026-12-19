@@ -39,6 +39,15 @@ binary_sensor:
     smartsolar_id: mppt1
     solar_activity: { name: "Daylight" }
 
+select:
+  - platform: smartsolar
+    smartsolar_id: mppt1
+    battery_type:
+      name: "Battery Type"
+      types:                 # option name: value of register 0xEDF1 (see below)
+        "User defined": 255
+        "AGM": 4
+
 number:
   - platform: smartsolar
     smartsolar_id: mppt1
@@ -64,28 +73,78 @@ the wiring and the bus termination (120 Ω at both ends).
 
 ## Entities
 
-| Platform | Key | Source | Unit / values |
-|----------|-----|--------|---------------|
-| sensor | `battery_voltage`, `battery_current`, `battery_temperature` | PGN 127508, `battery_instance` | V, A, °C |
-| sensor | `battery_power` | computed (V × I) | W |
-| sensor | `pv_voltage`, `pv_current` | PGN 127508, `pv_instance` | V, A |
-| sensor | `pv_power` | computed (V × I) | W |
-| sensor | `energy_today` / `energy_yesterday` / `energy_total` | VREG `0xEDD3` / `0xEDD1` / `0xEDDD` | kWh |
-| sensor | `max_power_today` / `max_power_yesterday` | VREG `0xEDD2` / `0xEDD0` | W |
-| sensor | `internal_temperature` | VREG `0xEDDB` | °C |
-| sensor | `absorption_voltage`, `float_voltage`, `max_charge_current` | VREG `0xEDF7`, `0xEDF6`, `0xEDF0` | V, V, A |
-| sensor | `input_voltage`, `input_power` | VREG `0xEDBB`, `0xEDBC` (PV side as seen by the charger) | V, W |
-| sensor | `output_voltage`, `output_current`, `output_power` | VREG `0xEDD5`, `0xEDD7`, `0xEDD6` (battery side) | V, A, W |
-| sensor | `charger_max_current` | VREG `0xEDDF` (rating of the charger) | A |
-| sensor | `battery_temperature_reg` | VREG `0xEDEC` (temperature sensor, K converted to °C) | °C |
-| text_sensor | `tracker_mode` | VREG `0xEDB3` | Off, Limited, MPP tracking |
-| text_sensor | `additional_state` | VREG `0xEDD4` | active items, e.g. "Temperature dimming" or "None" |
-| text_sensor | `state` | VREG `0x0201` | Off, Bulk, Absorption, Float, ... |
-| text_sensor | `error` | VREG `0xEDDA` | charger error code as text |
-| text_sensor | `firmware_version`, `model`, `serial_number` | VREG `0x0102`, `0x010B`, `0x010A` | read once |
-| binary_sensor | `relay`, `alarm`, `low_voltage`, `high_voltage`, `solar_activity` | PGN 127501 (status 1..5) | on / off |
-| number | `absorption_voltage`, `float_voltage`, `equalization_voltage`, `max_charge_current` | see "Writing settings" | V, V, V, A |
-| switch | `charger` | see "Writing settings" | on / off |
+41 entities. Every platform takes `smartsolar_id: <id>`.
+
+### Sensors (23)
+
+| Key | Source | Unit |
+|---|---|---|
+| `battery_voltage` | PGN 127508, `battery_instance` | V |
+| `battery_current` | PGN 127508, `battery_instance` | A |
+| `battery_power` | computed (V × I) | W |
+| `battery_temperature` | PGN 127508, `battery_instance` | °C |
+| `pv_voltage` | PGN 127508, `pv_instance` | V |
+| `pv_current` | PGN 127508, `pv_instance` | A |
+| `pv_power` | computed (V × I) | W |
+| `energy_today` | VREG `0xEDD3` | kWh |
+| `energy_yesterday` | VREG `0xEDD1` | kWh |
+| `energy_total` | VREG `0xEDDD` | kWh |
+| `max_power_today` | VREG `0xEDD2` | W |
+| `max_power_yesterday` | VREG `0xEDD0` | W |
+| `internal_temperature` | VREG `0xEDDB` | °C |
+| `absorption_voltage` | VREG `0xEDF7` (read only here, see Numbers) | V |
+| `float_voltage` | VREG `0xEDF6` (read only here, see Numbers) | V |
+| `max_charge_current` | VREG `0xEDF0` (read only here, see Numbers) | A |
+| `input_voltage` | VREG `0xEDBB` (PV side seen by the charger) | V |
+| `input_power` | VREG `0xEDBC` | W |
+| `output_voltage` | VREG `0xEDD5` (battery side) | V |
+| `output_current` | VREG `0xEDD7` | A |
+| `output_power` | VREG `0xEDD6` | W |
+| `charger_max_current` | VREG `0xEDDF` (charger rating) | A |
+| `battery_temperature_reg` | VREG `0xEDEC` (K converted to °C) | °C |
+
+### Text sensors (7)
+
+| Key | Source | Values |
+|---|---|---|
+| `state` | VREG `0x0201` | Off, Low power, Fault, Bulk, Absorption, Float, ... (v23 table) |
+| `error` | VREG `0xEDDA` | charger error as text (v23 table) |
+| `firmware_version` | VREG `0x0102` | e.g. `1.23`, read once |
+| `model` | VREG `0x010B` | product name, read once |
+| `serial_number` | VREG `0x010A` | read once |
+| `tracker_mode` | VREG `0xEDB3` | Off, Limited, MPP tracking |
+| `additional_state` | VREG `0xEDD4` | active items, e.g. Temperature dimming, or None |
+
+### Binary sensors (5)
+
+| Key | Source |
+|---|---|
+| `relay` | PGN 127501, status 1 |
+| `alarm` | PGN 127501, status 2 |
+| `low_voltage` | PGN 127501, status 3 |
+| `high_voltage` | PGN 127501, status 4 |
+| `solar_activity` | PGN 127501, status 5 (daylight / PV active) |
+
+### Numbers (4, writable)
+
+| Key | VREG | Unit |
+|---|---|---|
+| `absorption_voltage` | `0xEDF7` (un16, 0.01 V) | V |
+| `float_voltage` | `0xEDF6` (un16, 0.01 V) | V |
+| `equalization_voltage` | `0xEDF4` (un16, 0.01 V) | V |
+| `max_charge_current` | `0xEDF0` (un16, 0.1 A) | A |
+
+### Selects (1, writable)
+
+| Key | VREG | Options |
+|---|---|---|
+| `battery_type` | `0xEDF1` (un8) | the entries of `types` (255 = user defined) |
+
+### Switches (1, writable)
+
+| Key | VREG | Behaviour |
+|---|---|---|
+| `charger` | `0x0200` device mode | off = 4, on = last non-off mode |
 
 `input_*` and `output_*` come from registers that Victron defines for the HEX protocol; the docs say the charger
 normally broadcasts the live data as PGNs, so these registers may be absent on some models (they are then NACKed once and
@@ -104,6 +163,14 @@ logged once and not polled again; a value reported as "not available" is publish
 | number | `equalization_voltage` | `0xEDF4` (un16, 0.01 V) | same |
 | number | `max_charge_current` | `0xEDF0` (un16, 0.1 A) | `min_value`..`max_value` from YAML, and 0..100 A |
 | switch | `charger` | `0x0200` device mode (un8) | off = 4; on = the last non-off mode the charger reported (1 by default) |
+| select | `battery_type` | `0xEDF1` (un8) | only the values listed in `types` (default: `"User defined": 255`) |
+
+`battery_type`: Victron's register document only defines 255 = user defined; the predefined types are charger specific
+("refer to the charger manual"), so you list the ones of your charger yourself in `types`
+(`name: register value`). A value reported by the charger that is not in `types` is logged and leaves the entity
+unknown. Changing the type makes the charger load other charge settings: right after the confirmation the component
+reads absorption / float / equalisation / maximum current again. Changing it away from 255 locks the settings of
+the numbers above (the charger refuses their writes).
 
 These registers live in the **non-volatile memory** of the charger and are meant for occasional configuration, not
 for continuous regulation. A wrong battery voltage can damage a battery. The component therefore applies these rules:
@@ -144,3 +211,22 @@ answered with a NACK).
   the BlueSolar MPPT 150/70 and 150/85 (PV on battery instance 1 of PGN 127508, binary status bits 1..5).
   Newer SmartSolar VE.Can models may map things differently: if `pv_*` stay empty, sniff the bus in `listen_only` mode
   and adjust `battery_instance` / `pv_instance`.
+
+## License
+
+MIT License
+
+Copyright (c) e-2-nomy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

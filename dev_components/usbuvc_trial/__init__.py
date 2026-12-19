@@ -95,6 +95,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional("resolution", default="640X480"): cv.enum(
                 {k: k for k in RESOLUTIONS}, upper=True
             ),
+            cv.Optional("center_crop_126", default=False): cv.boolean,
             cv.Optional(CONF_FPS, default=15): cv.int_range(min=0, max=60),
             cv.Optional(CONF_MAX_FRAMERATE, default="15 fps"): cv.All(
                 cv.framerate, cv.Range(min=0, min_included=False, max=60)
@@ -182,6 +183,12 @@ async def usbuvc_trial_stop_stream_to_code(config, action_id, template_arg, args
 
 async def to_code(config):
     cg.add_define("USE_CAMERA")
+    if config["center_crop_126"]:
+        if config["resolution"] != "480X320":
+            raise cv.Invalid("center_crop_126 requires resolution: 480X320")
+        cg.add_define("USE_USB_UVC_CROP_126")
+        add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
+
     var = cg.new_Pvariable(config[CONF_ID])
     await setup_entity(var, config, "camera")
     await cg.register_component(var, config)
@@ -190,6 +197,8 @@ async def to_code(config):
     cg.add(var.set_pid(config[CONF_PID]))
     cg.add(var.set_uvc_stream_index(config[CONF_UVC_STREAM_INDEX]))
 
+    if config["center_crop_126"]:
+        cg.add(var.set_center_crop_126(True))
     w, h = RESOLUTIONS[config["resolution"]]
     cg.add(var.set_resolution(w, h))
     cg.add(var.set_fps(config[CONF_FPS]))

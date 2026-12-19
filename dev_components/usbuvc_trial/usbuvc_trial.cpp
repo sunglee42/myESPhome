@@ -9,6 +9,9 @@
 #include <sstream>
 #include <algorithm>
 #include "esp_heap_caps.h"
+#ifdef USE_USB_UVC_CROP_126
+#include "img_converters.h"
+#endif
 
 namespace esphome {
 namespace usbuvc_trial {
@@ -573,6 +576,46 @@ void UsbUvcCamera::on_stream_event_(const uvc_host_stream_event_data_t *event) {
 // Helpers internes
 // ===========================================================================
 
+#ifdef USE_USB_UVC_CROP_126
+// Decode at half scale, then compact the central 160x160 square in place.
+// Only called synchronously from the main loop, never from the USB callback.
+static bool crop_126(const uvc_host_frame_t *frame, uint8_t **out, size_t *length) {
+  constexpr size_t WIDTH = 240, HEIGHT = 160, SIDE = 126;
+  constexpr size_t BYTES = WIDTH * HEIGHT * 2;
+  static auto *pixels = static_cast<uint16_t *>(heap_caps_malloc(BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (pixels == nullptr)
+    return false;
+
+  esp_jpeg_image_cfg_t cfg{};
+  cfg.indata = const_cast<uint8_t *>(frame->data);
+  cfg.indata_size = frame->data_len;
+  cfg.outbuf = reinterpret_cast<uint8_t *>(pixels);
+  cfg.outbuf_size = BYTES;
+  cfg.out_format = JPEG_IMAGE_FORMAT_RGB565;
+  cfg.out_scale = JPEG_IMAGE_SCALE_1_2;
+  cfg.flags.swap_color_bytes = 1;  // fmt2jpg reads the high byte first.
+  esp_jpeg_image_output_t decoded{};
+  if (esp_jpeg_decode(&cfg, &decoded) != ESP_OK || decoded.width != WIDTH ||
+      decoded.height != HEIGHT || decoded.output_len != BYTES)
+    return false;
+
+  // Mirror the second half so exact half-pixel ties stay symmetric.
+  constexpr auto sample = [](size_t i) {
+    const size_t n = i < SIDE / 2 ? i : SIDE - 1 - i;
+    const size_t pos = (2 * n + 1) * HEIGHT / (2 * SIDE);
+    return i < SIDE / 2 ? pos : HEIGHT - 1 - pos;
+  };
+  for (size_t y = 0; y < SIDE; ++y) {
+    const size_t row = sample(y) * WIDTH;
+    for (size_t x = 0; x < SIDE; ++x) {
+      const size_t col = (WIDTH - HEIGHT) / 2 + sample(x);
+      pixels[y * SIDE + x] = pixels[row + col];
+    }
+  }
+  return fmt2jpg(cfg.outbuf, SIDE * SIDE * 2, SIDE, SIDE, PIXFORMAT_RGB565, 70, out, length);
+}
+#endif
+
 void UsbUvcCamera::dispatch_new_image_(PendingFrame &pf) {
   // Downsampling : ne transmet qu'une frame sur downsampling_factor_
   // Les single_requesters (snapshot, idle) passent toujours sans downsampling.
@@ -586,20 +629,32 @@ void UsbUvcCamera::dispatch_new_image_(PendingFrame &pf) {
     this->downsampling_counter_ = 0;
   }
 
-  // Consume requests before notifying listeners; new concurrent requests survive.
-  const uint8_t req_mask = this->single_requesters_.exchange(0) | this->stream_requesters_;
-  // Zero-copy: UsbUvcImage holds driver frame, returns it on destruction
-  this->current_image_ = std::make_shared<UsbUvcImage>(
-      pf.frame, req_mask, this->uvc_stream_);
-
-  ESP_LOGV(TAG, "Nouveau frame : %u octets", (unsigned)pf.frame->data_len);
+#ifdef USE_USB_UVC_CROP_126
+  if (this->center_crop_126_) {
+    uint8_t *jpeg = nullptr;
+    size_t length = 0;
+    const bool ok = crop_126(pf.frame, &jpeg, &length);
+    uvc_host_frame_return(this->uvc_stream_, const_cast<uvc_host_frame_t *>(pf.frame));
+    if (!ok || !jpeg || !length) {
+      free(jpeg);
+      ESP_LOGW(TAG, "126x126 conversion failed; check PSRAM and 480x320 input");
+      return;
+    }
+    const uint8_t mask = this->single_requesters_.exchange(0) | this->stream_requesters_;
+    this->current_image_ = std::make_shared<UsbUvcImage>(jpeg, length, mask);
+  } else
+#endif
+  {
+    const uint8_t mask = this->single_requesters_.exchange(0) | this->stream_requesters_;
+    this->current_image_ = std::make_shared<UsbUvcImage>(pf.frame, mask, this->uvc_stream_);
+  }
 
   for (auto *listener : this->listeners_)
     listener->on_camera_image(this->current_image_);
 
   UsbUvcCameraImageData img_data;
-  img_data.data   = const_cast<uint8_t *>(pf.frame->data);
-  img_data.length = pf.frame->data_len;
+  img_data.data   = this->current_image_->get_data_buffer();
+  img_data.length = this->current_image_->get_data_length();
   for (auto *t : this->image_triggers_)
     t->trigger(img_data);
 

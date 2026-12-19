@@ -1,0 +1,64 @@
+external_components:
+  - source:
+      type: git
+      url: https://github.com/sunglee42/myESPhome.git
+      ref: work
+      path: dev_components
+    components: [usbuvc_trial, uvc_trial_web_server]
+    refresh: 0s
+
+esphome:
+  name: camera-uvc-36
+  friendly_name: CameraUVC-36
+  min_version: 2026.10.2
+
+esp32:
+  variant: ESP32S3
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    advanced:
+      flash_chip: boya
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+logger:
+  level: INFO
+  # External UART0 is useful for crash logs if your board exposes it.
+  # hardware_uart: UART0
+
+ota:
+  - platform: esphome
+
+usbuvc_trial:
+  id: my_webcam
+  name: UVC Camera
+  vid: 0x349C
+  pid: 0x3307
+  uvc_stream_index: 0
+  resolution: 480X320
+  center_crop_126: true
+  fps: 0  # Use the native FPS for 480x320.
+  max_framerate: 15 fps
+  idle_framerate: 0.1 fps
+  frame_buffer_count: 3
+  urb_count: 3
+  urb_size: 10240
+  # This is a compressed JPEG limit, not width * height * bytes-per-pixel.
+  frame_size_max: 524288
+  transfer_max_size: 2048
+  start_streaming_at_init: true
+  downsampling_factor: 1
+  connect_timeout: 5s
+
+uvc_trial_web_server:
+  - port: 8080
+    mode: stream
+  - port: 8081
+    mode: snapshot

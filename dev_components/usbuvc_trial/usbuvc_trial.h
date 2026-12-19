@@ -190,6 +190,7 @@ class UsbUvcCamera : public camera::Camera {
   void set_urb_size(uint32_t sz)              { this->urb_size_ = sz; }
   void set_frame_size_max(uint32_t sz)        { this->frame_size_max_ = sz; }
   void set_start_streaming_at_init(bool v)    { this->start_streaming_at_init_ = v; }
+  void set_center_crop_126(bool enabled) { this->center_crop_126_ = enabled; }
   void set_downsampling_factor(uint8_t f)     { this->downsampling_factor_ = (f < 1) ? 1 : f; }
   void set_connect_timeout(uint32_t ms)        { this->connect_timeout_ms_ = (ms < 100) ? 100 : ms; }
   uint8_t get_downsampling_factor() const     { return this->downsampling_factor_; }
@@ -234,6 +235,7 @@ class UsbUvcCamera : public camera::Camera {
   uint32_t urb_size_{10240};
   uint32_t frame_size_max_{0};
   bool start_streaming_at_init_{true};
+  bool center_crop_126_{false};
   uint8_t downsampling_factor_{1};
   uint32_t connect_timeout_ms_{5000};  // timeout uvc_host_stream_open en ms
   uint8_t downsampling_counter_{0};

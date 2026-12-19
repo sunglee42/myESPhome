@@ -3,7 +3,7 @@ substitutions:
   receiver_fps: "15"
   stale_after_ms: "2000"
   viewport_y: "168"  # 126 rows at the bottom of the 294-row panel
-  touch_threshold: "200"
+  touch_sensitivity: "2%"  # Rise above the untouched GPIO14 baseline
 
 esphome:
   name: tglass-v2
@@ -26,6 +26,7 @@ psram:
   mode: quad
   speed: 80MHz
 logger:
+  level: DEBUG
 api:
   reboot_timeout: 0s
 ota:
@@ -55,13 +56,43 @@ text:
           then:
             - script.execute: connect_video
 
-esp32_touch:
-  setup_mode: false
+sensor:
+  - platform: adc
+    pin: GPIO13
+    id: battery_voltage
+    name: "電池電壓"
+    device_class: voltage
+    entity_category: diagnostic
+    attenuation: 12db
+    samples: 8
+    accuracy_decimals: 2
+    update_interval: 15s
+    filters:
+      - multiply: 2.0
+    on_value:
+      - lambda: ESP_LOGI("tglass", "GPIO13 battery %.2f V", x);
+
+  - platform: tglass_v2
+    id: head_motion
+    spi_id: imu_spi
+    cs_pin: GPIO36
+    power_pin: GPIO48
+    reset_pin: GPIO47
+    data_rate: 4MHz
+    roll:
+      name: "BHI260AP Roll 橫滾角"
+    pitch:
+      name: "BHI260AP Pitch 俯仰角"
+    yaw:
+      name: "BHI260AP Yaw 相對偏航角"
+    update_interval: 1s
 
 binary_sensor:
   - platform: gpio
     id: boot_button
-    internal: true
+    name: "BOOT GPIO0"
+    entity_category: diagnostic
+    use_interrupt: false
     pin:
       number: GPIO0
       inverted: true
@@ -70,24 +101,58 @@ binary_sensor:
     filters:
       - delayed_on_off: 30ms
     on_press:
-      - lambda: id(screen_on) = !id(screen_on);
+      - lambda: |-
+          id(screen_on) = !id(screen_on);
+          ESP_LOGI("tglass", "BOOT GPIO0 pressed, screen=%s", id(screen_on) ? "ON" : "OFF");
+      - script.execute:
+          id: vibrate
+          pulse_ms: 50
       - script.execute: apply_screen
-  - platform: esp32_touch
+  - platform: tglass_v2
     id: brightness_pad
-    internal: true
-    pin: GPIO14
-    threshold: ${touch_threshold}
+    name: "側面觸控 GPIO14"
+    entity_category: diagnostic
+    sensitivity: ${touch_sensitivity}
     filters:
       - delayed_on: 40ms
       - delayed_off: 120ms
     on_press:
       - lambda: |-
+          ESP_LOGI("tglass", "GPIO14 touch, screen=%s", id(screen_on) ? "ON" : "OFF");
           if (!id(screen_on)) return;
           auto &level = id(brightness_level);
           level = level == 5 ? 1 : level + 1;
           id(glasses_display).set_brightness(level * 51);
+          ESP_LOGI("tglass", "Brightness %d%%", level * 20);
+
+output:
+  - platform: ledc
+    id: motor
+    pin: GPIO38
+    frequency: 1000 Hz
+
+button:
+  - platform: template
+    name: "震動測試"
+    entity_category: diagnostic
+    on_press:
+      - script.execute:
+          id: vibrate
+          pulse_ms: 300
 
 script:
+  - id: vibrate
+    parameters:
+      pulse_ms: int
+    mode: restart
+    then:
+      - lambda: ESP_LOGI("tglass", "GPIO38 motor PWM 1kHz 50%%, %d ms", pulse_ms);
+      - output.set_level:
+          id: motor
+          level: 50%
+      - delay: !lambda return pulse_ms;
+      - output.turn_off: motor
+      - logger.log: "GPIO38 motor PWM off"
   - id: connect_video
     mode: restart
     then:
@@ -128,7 +193,7 @@ external_components:
       url: https://github.com/sunglee42/myESPhome.git
       ref: work
       path: dev_components
-    components: [online_video]
+    components: [online_video, tglass_v2]
     refresh: 0s
 
 globals:
@@ -176,11 +241,17 @@ interval:
             - component.update: glasses_display
 
 spi:
-  clk_pin: GPIO15
-  mosi_pin: GPIO16
+  - id: display_spi
+    clk_pin: GPIO15
+    mosi_pin: GPIO16
+  - id: imu_spi
+    clk_pin: GPIO35
+    mosi_pin: GPIO33
+    miso_pin: GPIO34
 
 display:
   - platform: mipi_spi
+    spi_id: display_spi
     id: glasses_display
     model: CUSTOM
     bus_mode: single

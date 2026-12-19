@@ -42,6 +42,7 @@ CameraWebServer::~CameraWebServer() {}
 
 void CameraWebServer::setup() {
   if (!camera::Camera::instance() || camera::Camera::instance()->is_failed()) {
+    ESP_LOGE(TAG, "Port %u unavailable: camera setup did not succeed", unsigned(this->port_));
     this->mark_failed();
     return;
   }
@@ -59,7 +60,9 @@ void CameraWebServer::setup() {
   config.backlog_conn = 2;
   config.lru_purge_enable = true;
 
-  if (httpd_start(&this->httpd_, &config) != ESP_OK) {
+  const esp_err_t start_result = httpd_start(&this->httpd_, &config);
+  if (start_result != ESP_OK) {
+    ESP_LOGE(TAG, "HTTP server failed to start on port %u: %s", unsigned(this->port_), esp_err_to_name(start_result));
     mark_failed();
     return;
   }
@@ -70,7 +73,15 @@ void CameraWebServer::setup() {
       .handler = [](struct httpd_req *req) { return ((CameraWebServer *) req->user_ctx)->handler_(req); },
       .user_ctx = this};
 
-  httpd_register_uri_handler(this->httpd_, &uri);
+  const esp_err_t register_result = httpd_register_uri_handler(this->httpd_, &uri);
+  if (register_result != ESP_OK) {
+    ESP_LOGE(TAG, "Could not register GET / on port %u: %s", unsigned(this->port_), esp_err_to_name(register_result));
+    httpd_stop(this->httpd_);
+    this->httpd_ = nullptr;
+    this->mark_failed();
+    return;
+  }
+  ESP_LOGI(TAG, "Listening on port %u for %s at /", unsigned(this->port_), this->mode_ == STREAM ? "MJPEG" : "snapshot");
 
   camera::Camera::instance()->add_listener(this);
 }

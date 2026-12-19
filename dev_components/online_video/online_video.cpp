@@ -244,16 +244,36 @@ bool OnlineVideo::stream_once_() {
   char port[6];
   snprintf(port, sizeof(port), "%u", source.port);
   struct addrinfo *address = nullptr;
-  if (::getaddrinfo(source.host, port, &hints, &address) != 0 || address == nullptr) {
+  const int lookup = ::getaddrinfo(source.host, port, &hints, &address);
+  if (lookup != 0 || address == nullptr) {
+    ESP_LOGW(TAG, "DNS lookup for %s:%u failed (getaddrinfo=%d)", source.host, unsigned(source.port), lookup);
     this->report_error_("Could not resolve the stream host");
     return true;
   }
-  const int fd = ::socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+
+  int fd = -1;
+  int connect_error = 0;
+  for (const auto *candidate = address; candidate != nullptr && this->running_.load() &&
+                                        generation == this->url_generation_.load();
+       candidate = candidate->ai_next) {
+    fd = ::socket(candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol);
+    if (fd >= 0 && ::connect(fd, candidate->ai_addr, candidate->ai_addrlen) == 0)
+      break;
+    connect_error = errno;
+    if (fd >= 0)
+      ::close(fd);
+    fd = -1;
+  }
+  ::freeaddrinfo(address);
   if (fd < 0) {
-    ::freeaddrinfo(address);
-    this->report_error_("Could not open a socket");
+    if (this->running_.load() && generation == this->url_generation_.load()) {
+      ESP_LOGW(TAG, "TCP %s:%u failed: %s (errno=%d)", source.host, unsigned(source.port),
+               strerror(connect_error), connect_error);
+      this->report_error_("Could not connect to the stream");
+    }
     return true;
   }
+
   struct timeval timeout {};
   timeout.tv_sec = SOCKET_TIMEOUT_MS / 1000;
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -262,14 +282,6 @@ bool OnlineVideo::stream_once_() {
   const int one = 1;
   ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
-  const bool connected = ::connect(fd, address->ai_addr, address->ai_addrlen) == 0;
-  ::freeaddrinfo(address);
-  if (!connected) {
-    ::close(fd);
-    this->report_error_("Could not connect to the stream");
-    return true;
-  }
-
   // HTTP/1.0 keeps servers from adding chunked encoding; it is handled anyway in case one does.
   char request[640];
   int length = snprintf(request, sizeof(request),

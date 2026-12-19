@@ -104,12 +104,9 @@ binary_sensor:
       - lambda: |-
           id(screen_on) = !id(screen_on);
           ESP_LOGI("tglass", "BOOT GPIO0 pressed, screen=%s", id(screen_on) ? "ON" : "OFF");
-      - script.execute:
-          id: vibrate
-          pulse_ms: 50
       - script.execute: apply_screen
   - platform: tglass_v2
-    id: brightness_pad
+    id: side_pad
     name: "側面觸控 GPIO14"
     entity_category: diagnostic
     sensitivity: ${touch_sensitivity}
@@ -119,40 +116,24 @@ binary_sensor:
     on_press:
       - lambda: |-
           ESP_LOGI("tglass", "GPIO14 touch, screen=%s", id(screen_on) ? "ON" : "OFF");
-          if (!id(screen_on)) return;
-          auto &level = id(brightness_level);
-          level = level == 5 ? 1 : level + 1;
-          id(glasses_display).set_brightness(level * 51);
-          ESP_LOGI("tglass", "Brightness %d%%", level * 20);
 
-output:
-  - platform: ledc
-    id: motor
-    pin: GPIO38
-    frequency: 1000 Hz
-
-button:
+number:
   - platform: template
-    name: "震動測試"
-    entity_category: diagnostic
-    on_press:
-      - script.execute:
-          id: vibrate
-          pulse_ms: 300
+    id: display_brightness
+    name: "螢幕亮度"
+    unit_of_measurement: "%"
+    min_value: 1
+    max_value: 100
+    step: 1
+    optimistic: true
+    restore_value: true
+    initial_value: 100
+    on_value:
+      - lambda: |-
+          if (id(screen_on))
+            id(glasses_display).set_brightness(lroundf(x * 2.55f));
 
 script:
-  - id: vibrate
-    parameters:
-      pulse_ms: int
-    mode: restart
-    then:
-      - lambda: ESP_LOGI("tglass", "GPIO38 motor PWM 1kHz 50%%, %d ms", pulse_ms);
-      - output.set_level:
-          id: motor
-          level: 50%
-      - delay: !lambda return pulse_ms;
-      - output.turn_off: motor
-      - logger.log: "GPIO38 motor PWM off"
   - id: connect_video
     mode: restart
     then:
@@ -163,10 +144,13 @@ script:
           lambda: return id(camera_video).is_ready() || id(camera_video).is_failed();
       - lambda: |-
           if (!id(screen_on) || id(camera_video).is_failed()) return;
-          if (id(camera_video).set_stream_url(id(mjpeg_url).state.c_str()))
+          if (id(camera_video).set_stream_url(id(mjpeg_url).state.c_str())) {
+            ESP_LOGI("tglass_stream", "Starting MJPEG receiver");
             id(camera_video).start();
-          else
+          } else {
+            ESP_LOGW("tglass_stream", "Check MJPEG URL in device settings");
             id(camera_video).stop();
+          }
   - id: apply_screen
     then:
       - lambda: |-
@@ -176,8 +160,6 @@ script:
             id(camera_video).stop();
             id(video_fresh) = false;
             panel.set_brightness(0);
-          } else {
-            id(connect_video).execute();
           }
           // JD9613 DISPON / DISPOFF, using the panel's own SPI device.
           panel.enable();
@@ -185,7 +167,11 @@ script:
           panel.write_byte(id(screen_on) ? 0x29 : 0x28);
           id(panel_dc).digital_write(true);
           panel.disable();
-          if (id(screen_on)) panel.set_brightness(id(brightness_level) * 51);
+          if (id(screen_on)) {
+            id(screen_opened_ms) = millis();
+            panel.set_brightness(lroundf(id(display_brightness).state * 2.55f));
+            id(connect_video).execute();
+          }
 
 external_components:
   - source:
@@ -200,9 +186,9 @@ globals:
   - id: screen_on
     type: bool
     initial_value: "false"
-  - id: brightness_level
-    type: uint8_t
-    initial_value: "2"
+  - id: screen_opened_ms
+    type: uint32_t
+    initial_value: "0"
   - id: video_fresh
     type: bool
     restore_value: no
@@ -229,6 +215,18 @@ online_video:
         id(glasses_display).update();
 
 interval:
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(screen_on) &&
+                     millis() - id(screen_opened_ms) >= 60000U &&
+                     id(head_motion).is_still_for(60000U);
+          then:
+            - logger.log: "BHI260AP: stationary for 60 s, turning screen off"
+            - lambda: id(screen_on) = false;
+            - script.execute: apply_screen
   - interval: 250ms
     then:
       - if:

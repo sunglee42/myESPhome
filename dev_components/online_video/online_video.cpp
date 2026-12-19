@@ -159,8 +159,6 @@ bool OnlineVideo::set_stream_url(const char *url) {
 void OnlineVideo::start() {
   if (this->is_failed() || this->running_.exchange(true))
     return;
-  this->next_frame_ms_ = millis();
-  this->stats_since_ms_ = millis();
 #ifdef USE_ESP32
   xTaskNotifyGive(this->task_);
 #endif
@@ -307,6 +305,10 @@ bool OnlineVideo::stream_once_() {
   this->parser_.reset();
   this->chunked_.reset();
   this->last_data_ms_ = millis();
+  // The receiver task owns the frame pacing, including across stop/start.
+  this->next_frame_ms_ = this->last_data_ms_;
+  if (this->stats_since_ms_ == 0)
+    this->stats_since_ms_ = this->last_data_ms_;
   while (this->running_.load() && generation == this->url_generation_.load()) {
     const ssize_t n = ::recv(fd, this->rx_, sizeof(this->rx_), 0);
     const uint32_t now = millis();

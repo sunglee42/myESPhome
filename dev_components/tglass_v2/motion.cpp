@@ -92,11 +92,33 @@ void Motion::rotation_(const bhy2_fifo_parse_data_info *info, void *ctx) {
   const float y = BHY2_LE2S16(p + 2) / 16384.0f;
   const float z = BHY2_LE2S16(p + 4) / 16384.0f;
   const float w = BHY2_LE2S16(p + 6) / 16384.0f;
+  const float norm = sqrtf(x * x + y * y + z * z + w * w);
+  if (norm < 0.5f)
+    return;
+  const uint32_t now = millis();
+  const float unit[4]{x / norm, y / norm, z / norm, w / norm};
+  float dot = 0.0f;
+  for (unsigned i = 0; i < 4; ++i)
+    dot += unit[i] * self->reference_[i];
+  // Compare against a fixed reference so gradual changes also reset the timer.
+  constexpr float COS_HALF_3_DEGREES = 0.9996573f;
+  if (!self->have_reference_ || now - self->last_sample_ms_ > 500U || fabsf(dot) < COS_HALF_3_DEGREES) {
+    std::copy_n(unit, 4, self->reference_);
+    self->have_reference_ = true;
+    self->reference_ms_ = now;
+  }
+  self->last_sample_ms_ = now;
+
   constexpr float DEG = 57.2957795f;
   self->angles_[0] = atan2f(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)) * DEG;
   self->angles_[1] = asinf(std::clamp(2 * (w * y - z * x), -1.0f, 1.0f)) * DEG;
   self->angles_[2] = atan2f(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * DEG;
   self->fresh_ = true;
+}
+
+bool Motion::is_still_for(uint32_t duration_ms) const {
+  const uint32_t now = millis();
+  return !is_failed() && have_reference_ && now - last_sample_ms_ <= 500U && now - reference_ms_ >= duration_ms;
 }
 
 void Motion::update() {

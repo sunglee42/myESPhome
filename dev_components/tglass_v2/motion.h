@@ -16,6 +16,7 @@ class Motion : public PollingComponent,
   void set_axis(unsigned i, sensor::Sensor *axis) { axes_[i] = axis; }
   void setup() override;
   void update() override;
+  bool is_still_for(uint32_t duration_ms) const;
 
  protected:
   static int8_t read_reg_(uint8_t reg, uint8_t *data, uint32_t len, void *ctx);
@@ -27,6 +28,10 @@ class Motion : public PollingComponent,
   bhy2_dev dev_{};
   uint8_t fifo_[1024]{};
   float angles_[3]{};
+  float reference_[4]{};
+  uint32_t reference_ms_{0};
+  uint32_t last_sample_ms_{0};
+  bool have_reference_{false};
   bool fresh_{false};
 };
 

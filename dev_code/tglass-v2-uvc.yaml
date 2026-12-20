@@ -9,20 +9,30 @@ esphome:
   friendly_name: T-Glass V2 UVC
   min_version: 2026.10.2
   on_boot:
-    priority: -100
+    priority: 550
     then:
-      # Leave the native USB PHY available for flashing during the countdown.
-      - script.execute: apply_screen
+      # SPI and the panel are set up before Wi-Fi starts. Draw the first digit
+      # immediately, using the startup brightness from the panel init sequence.
+      - lambda: |-
+          auto &panel = *id(glasses_display);
+          if (panel.is_failed()) {
+            ESP_LOGE("tglass", "Panel setup failed before USB Host startup");
+          } else {
+            panel.set_brightness(255);
+            panel.update();
+            ESP_LOGI("tglass", "Panel updated, USB Host starts in 10 seconds");
+          }
       - repeat:
           count: 10
           then:
             - delay: 1s
             - lambda: |-
                 --id(seconds_left);
-                if (id(screen_on)) id(glasses_display).update();
+                if (id(screen_on) && !id(glasses_display).is_failed()) id(glasses_display).update();
       - lambda: |-
+          ESP_LOGI("tglass", "USB countdown complete, starting USB Host");
           id(webcam).start_host();
-          if (id(screen_on) && !id(webcam).is_failed()) id(webcam).start_stream(camera::WEB_REQUESTER);
+      - script.execute: apply_screen
 
 esp32:
   variant: ESP32S3
@@ -106,7 +116,7 @@ number:
     initial_value: 100
     on_value:
       - lambda: |-
-          if (id(screen_on))
+          if (id(screen_on) && !id(seconds_left) && !id(glasses_display).is_failed())
             id(glasses_display).set_brightness(lroundf(x * 2.55f));
 
 script:
@@ -117,8 +127,9 @@ script:
           if (!id(screen_on)) {
             if (!id(seconds_left) && !id(webcam).is_failed()) id(webcam).stop_stream(camera::WEB_REQUESTER);
             id(video_fresh) = false;
-            panel.set_brightness(0);
+            if (!panel.is_failed()) panel.set_brightness(0);
           }
+          if (panel.is_failed()) return;
           // JD9613 DISPON / DISPOFF, using the panel's own SPI device.
           panel.enable();
           id(panel_dc).digital_write(false);
@@ -127,7 +138,10 @@ script:
           panel.disable();
           if (id(screen_on)) {
             if (!id(seconds_left) && !id(webcam).is_failed()) id(webcam).start_stream(camera::WEB_REQUESTER);
-            panel.set_brightness(lroundf(id(display_brightness).state * 2.55f));
+            const float brightness = id(display_brightness).state;
+            panel.set_brightness(id(seconds_left) || !std::isfinite(brightness)
+                                     ? 255
+                                     : lroundf(brightness * 2.55f));
             panel.update();
           }
 
@@ -315,7 +329,7 @@ display:
       - [0x2b, 0x00, 0x00, 0x01, 0x25]
       - [0x35, 0x00]
       - [0x53, 0x28]
-      - [0x51, 0x00]
+      - [0x51, 0xff]  # Make the boot countdown visible before applying the saved brightness.
       - [0x36, 0x00]  # Native portrait, no hardware axis swap.
       - [0x11]
       - delay 120ms
@@ -324,6 +338,7 @@ display:
       if (!id(screen_on)) return;
       if (id(seconds_left)) {
         it.fill(Color(0, 0, 0));
+        it.rectangle(1, y + 1, 124, 124, Color(0, 180, 220));
         id(preview).countdown(it, y, id(seconds_left));
       } else if (id(video_fresh)) {
         id(preview).draw(it, y);

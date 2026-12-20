@@ -289,6 +289,15 @@ void UsbUvcCamera::setup() {
   }
 
 
+  if (!this->manual_host_start_)
+    this->start_host();
+}
+
+void UsbUvcCamera::start_host() {
+  if (this->host_started_ || this->is_failed() || this->frame_queue_ == nullptr)
+    return;
+  this->host_started_ = true;
+
   // --- Configuration du driver USB host ------------------------------------
   usb_host_config_t host_cfg = {};
   host_cfg.skip_phy_setup = false;

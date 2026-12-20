@@ -89,6 +89,7 @@ CONFIG_SCHEMA = cv.All(
     cv.ENTITY_BASE_SCHEMA.extend(
         {
             cv.GenerateID(): cv.declare_id(UsbUvcCamera),
+            cv.Optional("manual_host_start", default=False): cv.boolean,
             cv.Optional(CONF_VID, default=0): cv.hex_int,
             cv.Optional(CONF_PID, default=0): cv.hex_int,
             cv.Optional(CONF_UVC_STREAM_INDEX, default=0): cv.int_range(min=0, max=7),
@@ -193,6 +194,7 @@ async def to_code(config):
     await setup_entity(var, config, "camera")
     await cg.register_component(var, config)
 
+    cg.add(var.set_manual_host_start(config["manual_host_start"]))
     cg.add(var.set_vid(config[CONF_VID]))
     cg.add(var.set_pid(config[CONF_PID]))
     cg.add(var.set_uvc_stream_index(config[CONF_UVC_STREAM_INDEX]))

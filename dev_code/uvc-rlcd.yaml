@@ -1,0 +1,45 @@
+esphome:
+  name: uvc-rlcd
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+psram:
+  mode: octal
+  speed: 80MHz
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+logger:
+external_components:
+  - source:
+      type: git
+      url: https://github.com/sunglee42/myESPhome.git
+      ref: work
+      path: dev_components
+    refresh: 0s
+    components: [binary_image_receiver]
+  - source: github://kylehase/ESPHome-ST7305-RLCD
+    components: [st7305_rlcd]
+binary_image_receiver:
+  id: video
+  host: 192.168.1.36  # Camera IPv4 address
+  port: 8082
+spi:
+  clk_pin: GPIO11
+  mosi_pin: GPIO12
+display:
+  - platform: st7305_rlcd
+    model: WAVESHARE_400X300
+    width: 400
+    height: 300
+    cs_pin: GPIO40
+    dc_pin: GPIO5
+    reset_pin: GPIO41
+    data_rate: 8MHz
+    update_interval: 100ms
+    lambda: |-
+      for (int y = 0; y < 300; ++y)
+        for (int x = 0; x < 400; ++x)
+          if (!id(video).pixel(x, y))
+            it.draw_pixel_at(x, y, COLOR_ON);

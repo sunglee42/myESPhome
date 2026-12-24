@@ -282,6 +282,22 @@ void UsbUvcCamera::setup() {
     return;
   }
 
+  // Hold a separate reference to each camera to receive DEV_GONE even
+  // when the UVC driver has no active stream on that device.
+  if (control_) {
+    usb_host_client_config_t config{};
+    config.max_num_event_msg = 12;
+    config.async.callback_arg = this;
+    config.async.client_event_callback = [](const usb_host_client_event_msg_t *msg, void *arg) {
+      if (msg->event == USB_HOST_CLIENT_EVENT_DEV_GONE)
+        static_cast<UsbUvcCamera *>(arg)->unplug_(msg->dev_gone.dev_hdl);
+    };
+    if (usb_host_client_register(&config, &observer_) != ESP_OK) {
+      mark_failed();
+      return;
+    }
+  }
+
   // --- Installation du driver UVC host ------------------------------------
   const uvc_host_driver_config_t uvc_drv_cfg = {
       .driver_task_stack_size = UVC_CONNECT_TASK_STACK,
@@ -296,6 +312,17 @@ void UsbUvcCamera::setup() {
     ESP_LOGE(TAG, "uvc_host_install: %s", esp_err_to_name(err));
     this->mark_failed();
     return;
+  }
+
+  // Devices already enumerated before the UVC client registered may
+  // never generate a new arrival event.
+  if (observer_) {
+    uint8_t addresses[16];
+    int count = 0;
+    if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) == ESP_OK) {
+      for (int i = 0; i < count; ++i)
+        discover_(addresses[i], 0xff);
+    }
   }
 
   // --- Tâche connexion / reconnexion UVC -----------------------------------
@@ -358,8 +385,99 @@ void UsbUvcCamera::dump_config() {
 }
 
 // ---------------------------------------------------------------------------
+void UsbUvcCamera::discover_(uint8_t address, uint8_t stream) {
+  if (addresses_[0] == address || addresses_[1] == address) return;
+  usb_device_handle_t device{};
+  if (usb_host_device_open(observer_, address, &device) != ESP_OK) return;
+  const usb_device_desc_t *desc{};
+  if (usb_host_get_device_descriptor(device, &desc) == ESP_OK) {
+    for (int i = 0; i < 2; ++i) {
+      const auto &slot = sources_[i];
+      if (devices_[i] || (stream != 0xff && slot.stream != stream) || (slot.address && slot.address != address) ||
+          (slot.vid && slot.vid != desc->idVendor) || (slot.pid && slot.pid != desc->idProduct))
+        continue;
+      if (stream == 0xff) {
+        const usb_config_desc_t *config{};
+        if (usb_host_get_active_config_descriptor(device, &config) != ESP_OK) continue;
+        const auto *bytes = reinterpret_cast<const uint8_t *>(config);
+        unsigned controls = 0;
+        for (size_t pos = 0; pos + 2 <= config->wTotalLength;) {
+          const auto *entry = bytes + pos;
+          if (entry[0] < 2 || pos + entry[0] > config->wTotalLength) break;
+          // Interface descriptor, alternate zero, VideoControl class/subclass.
+          if (entry[1] == 4 && entry[0] >= 9 && entry[3] == 0 && entry[5] == 14 && entry[6] == 1)
+            ++controls;
+          pos += entry[0];
+        }
+        if (controls <= slot.stream) continue;
+      }
+      devices_[i] = device;
+      addresses_[i] = address;
+      ESP_LOGI(TAG, "Camera %c attached at USB address %u", 'A' + i, address);
+      if (!addresses_[desired_]) desired_ = i;
+      xEventGroupSetBits(connect_event_, EVT_DEVICE_CONNECTED);
+      return;
+    }
+  }
+  usb_host_device_close(observer_, device);
+}
+
+void UsbUvcCamera::unplug_(usb_device_handle_t device) {
+  for (int i = 0; i < 2; ++i) {
+    if (devices_[i] != device) continue;
+    addresses_[i] = 0;
+    devices_[i] = nullptr;
+    usb_host_device_close(observer_, device);
+    ESP_LOGI(TAG, "Camera %c detached", 'A' + i);
+    if (desired_ == i) {
+      desired_ = addresses_[1 - i] ? 1 - i : 0;
+      discard_ = true;
+      switching_ = false;
+      server_->reset_client();
+      if (!addresses_[desired_]) {
+        confirmed_ = 0;
+        control_->publish_state(false);
+      }
+    }
+    return;
+  }
+}
+
+void UsbUvcCamera::choose(bool b) {
+  if (observer_) usb_host_client_handle_events(observer_, 0);
+  if (!observer_ || switching_ || !addresses_[b] || b == confirmed_ || !dev_connected_) {
+    control_->publish_state(confirmed_);
+    return;
+  }
+  switching_ = true;
+  desired_ = b;
+  discard_ = true;
+  server_->reset_client();
+}
+
+void UsbUvcCamera::rollback_() {
+  if (!switching_) return;
+  switching_ = false;
+  if (addresses_[confirmed_]) desired_ = confirmed_.load();
+  control_->publish_state(confirmed_);
+  ESP_LOGW(TAG, "Source switch failed, restoring camera %c", 'A' + desired_.load());
+}
+
 void UsbUvcCamera::loop() {
   const uint32_t now = App.get_loop_component_start_time();
+
+  if (observer_) {
+    usb_host_client_handle_events(observer_, 0);
+    if (dev_connected_ && active_ == desired_ && !disconnected_stream_.load()) {
+      if (first_frame_.exchange(false)) {
+        confirmed_ = active_.load();
+        switching_ = false;
+        control_->publish_state(confirmed_);
+      } else if (switching_ && hardware_running_ && millis() - started_ >= connect_timeout_ms_) {
+        rollback_();
+      }
+    }
+  }
 
   // Driver callbacks only signal disconnect. All image ownership changes stay
   // on the main loop; HTTP readers may still hold the last driver buffer.
@@ -527,6 +645,10 @@ bool UsbUvcCamera::on_frame_(const uvc_host_frame_t *frame) {
   if (frame->data_len == 0 || disconnected_stream_.load() || desired_ != active_)
     return true;  // return immediately, nothing to do
 
+  if (observer_ && !received_.exchange(true)) {
+    first_frame_ = true;
+    App.wake_loop_threadsafe();
+  }
   if (!this->has_requested_image_()) {
     return true;  // nobody wants a frame, return to driver
   }
@@ -615,6 +737,11 @@ void UsbUvcCamera::fire_stream_stop_triggers_() {
 
 void UsbUvcCamera::on_driver_event_(const uvc_host_driver_event_data_t *event) {
   if (event->type == UVC_HOST_DRIVER_EVENT_DEVICE_CONNECTED) {
+    if (observer_) {
+      const auto info = event->device_connected;
+      defer([this, info]() { discover_(info.dev_addr, info.uvc_stream_index); });
+      return;
+    }
     ESP_LOGI(TAG, "UVC address %u", event->device_connected.dev_addr);
     xEventGroupSetBits(connect_event_, EVT_DEVICE_CONNECTED);
   }
@@ -628,6 +755,7 @@ void UsbUvcCamera::action_start_stream() {
       xSemaphoreGive(this->stream_mutex_);
       return;
     }
+    started_ = millis();
     const esp_err_t err = uvc_host_stream_start(this->uvc_stream_);
     this->hardware_running_ = (err == ESP_OK || err == ESP_ERR_INVALID_STATE);
     // INVALID_STATE is the driver's documented "already running" result.
@@ -637,6 +765,7 @@ void UsbUvcCamera::action_start_stream() {
     ESP_LOGW(TAG, "action_start_stream: pas de stream ouvert");
   }
   xSemaphoreGive(this->stream_mutex_);
+  if (!hardware_running_ && switching_) rollback_();
 }
 
 void UsbUvcCamera::action_stop_stream() {
@@ -693,7 +822,8 @@ void UsbUvcCamera::uvc_connect_task_(void *pv) {
     cfg.usb.vid = source.vid;
     cfg.usb.pid = source.pid;
     cfg.usb.uvc_stream_index = source.stream;
-    cfg.usb.dev_addr = source.address;
+    cfg.usb.dev_addr = self->observer_ ? self->addresses_[self->active_].load() : source.address;
+    if (self->observer_ && !cfg.usb.dev_addr) continue;
     uvc_host_stream_hdl_t hdl = nullptr;
     esp_err_t err = uvc_host_stream_open(
         &cfg, pdMS_TO_TICKS(self->connect_timeout_ms_), &hdl);
@@ -701,6 +831,12 @@ void UsbUvcCamera::uvc_connect_task_(void *pv) {
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "uvc_host_stream_open: %s -- re-essai",
                esp_err_to_name(err));
+      if (self->observer_) {
+        const uint8_t failed = self->active_;
+        self->defer([self, failed]() {
+          if (self->desired_ == failed) self->rollback_();
+        });
+      }
       // Re-arm immediately for a quick retry
       xEventGroupSetBits(self->connect_event_, EVT_DEVICE_CONNECTED);
       vTaskDelay(pdMS_TO_TICKS(500));
@@ -708,11 +844,13 @@ void UsbUvcCamera::uvc_connect_task_(void *pv) {
     }
 
     xSemaphoreTake(self->stream_mutex_, portMAX_DELAY);
+    self->received_ = false;
+    self->first_frame_ = false;
     self->uvc_stream_    = hdl;
     xSemaphoreGive(self->stream_mutex_);
     self->dev_connected_ = true;
 
-    if (self->start_streaming_at_init_ || self->has_requested_image_()) {
+    if (self->observer_ || self->start_streaming_at_init_ || self->has_requested_image_()) {
       ESP_LOGI(TAG, "Camera UVC ouverte -- demarrage du stream (auto)");
       self->defer([self]() {
         if (self->active_ == self->desired_ && self->dev_connected_) self->action_start_stream();

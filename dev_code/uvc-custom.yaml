@@ -34,10 +34,11 @@ usbuvc_custom:
   cameras:
     - vid: 0x349C
       pid: 0x3307
-    # - vid: 0x1234
-    #   pid: 0x5678
-  # camera_switch:
-  #   name: Camera B
+    # Optional second camera. USB addresses are assigned at runtime.
+    - vid: 0x349C
+      pid: 0x3307
+  camera_switch:
+    name: Camera B
   output_mode:
     name: Camera Output
     initial_option: "400x300 B&W Dither"

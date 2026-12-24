@@ -152,6 +152,17 @@ class UsbUvcCamera : public camera::Camera {
   } sources_[2]{};
   std::atomic<uint8_t> desired_{0}, active_{0}, mode_{0};
   binary_image_server::Server *server_{};
+  switch_::Switch *control_{};
+  usb_host_client_handle_t observer_{};
+  usb_device_handle_t devices_[2]{};
+  std::atomic<uint8_t> addresses_[2]{};
+  std::atomic<bool> first_frame_{false}, received_{false};
+  std::atomic<uint8_t> confirmed_{0};
+  bool switching_{false};
+  uint32_t started_{0};
+  void discover_(uint8_t address, uint8_t stream);
+  void unplug_(usb_device_handle_t device);
+  void rollback_();
   Processor processor_{};
   TaskHandle_t worker_{};
   const uvc_host_frame_t *job_{};
@@ -172,12 +183,8 @@ class UsbUvcCamera : public camera::Camera {
       uvc_stream_index_ = stream;
     }
   }
-  void choose(bool b) {
-    if (desired_.exchange(b) != b) {
-      discard_ = true;
-      server_->reset_client();
-    }
-  }
+  void attach_switch(switch_::Switch *control) { control_ = control; }
+  void choose(bool b);
   void set_mode(uint8_t mode) {
     if (mode_.exchange(mode) != mode) {
       discard_ = true;
@@ -278,12 +285,12 @@ class Source : public switch_::Switch {
  public:
   void set_camera(UsbUvcCamera *camera) {
     camera_ = camera;
+    camera->attach_switch(this);
     publish_state(false);
   }
  protected:
   void write_state(bool value) override {
     camera_->choose(value);
-    publish_state(value);
   }
   UsbUvcCamera *camera_{};
 };

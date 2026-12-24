@@ -86,8 +86,8 @@ def validate_sources(config):
     if len(sources) == 2:
         a, b = sources
         if (a["vid"], a["pid"]) == (b["vid"], b["pid"]):
-            if not a["address"] or not b["address"] or a["address"] == b["address"]:
-                raise cv.Invalid("Identical cameras require distinct nonzero USB addresses")
+            if (a["address"] or b["address"]) and (not a["address"] or not b["address"] or a["address"] == b["address"]):
+                raise cv.Invalid("Omit both addresses for auto-detection or provide two distinct USB addresses")
     return config
 
 

@@ -9,8 +9,8 @@ a USB Video Class device instead of a parallel-bus sensor.
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome import automation
-from esphome.components import select, switch
+from esphome import automation, final_validate as fv
+from esphome.components import select as select_core, switch as switch_core
 from esphome.components.binary_image_server import Server
 from esphome.components.image_dither import Dither
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
@@ -68,8 +68,8 @@ CONF_ON_STREAM_START        = "on_stream_start"
 CONF_ON_STREAM_STOP         = "on_stream_stop"
 CONF_ON_IMAGE               = "on_image"
 
-OutputMode = usbuvc_custom_ns.class_("OutputMode", select.Select)
-Source = usbuvc_custom_ns.class_("Source", switch.Switch)
+OutputMode = usbuvc_custom_ns.class_("OutputMode", select_core.Select)
+Source = usbuvc_custom_ns.class_("Source", switch_core.Switch)
 MODES = ["480x320 Color", "126x126 Color", "400x300 B&W Dither"]
 CAMERA = cv.Schema({
     cv.Required("vid"): cv.hex_uint16_t,
@@ -81,8 +81,6 @@ CAMERA = cv.Schema({
 
 def validate_sources(config):
     sources = config["cameras"]
-    if (len(sources) == 2) != ("camera_switch" in config):
-        raise cv.Invalid("camera_switch is required exactly when two cameras are configured")
     if len(sources) == 2:
         a, b = sources
         if (a["vid"], a["pid"]) == (b["vid"], b["pid"]):
@@ -91,15 +89,35 @@ def validate_sources(config):
     return config
 
 
+def validate_controls(config):
+    full = fv.full_config.get()
+    for platform, key, required in (
+        ("switch", "camera_switch", len(config["cameras"]) == 2),
+        ("select", "output_mode", True),
+    ):
+        count = int(key in config) + sum(
+            item.get("platform") == "usbuvc_custom"
+            for item in full.get(platform, [])
+        )
+        if count != int(required):
+            raise cv.Invalid(
+                f"Expected {int(required)} usbuvc_custom {platform} for this camera configuration. "
+                f"Use the top-level platform or the inline {key} setting only once."
+            )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = validate_controls
+
 CONFIG_SCHEMA = cv.All(
     cv.ENTITY_BASE_SCHEMA.extend(
         {
             cv.GenerateID(): cv.declare_id(UsbUvcCamera),
             cv.Required("cameras"): cv.All(cv.ensure_list(CAMERA), cv.Length(min=1, max=2)),
-            cv.Required("output_mode"): select.select_schema(OutputMode).extend({
+            cv.Optional("output_mode"): select_core.select_schema(OutputMode).extend({
                 cv.Optional("initial_option", default=MODES[0]): cv.one_of(*MODES),
             }),
-            cv.Optional("camera_switch"): switch.switch_schema(Source),
+            cv.Optional("camera_switch"): switch_core.switch_schema(Source),
             cv.GenerateID("dither_id"): cv.use_id(Dither),
             cv.GenerateID("server_id"): cv.use_id(Server),
             cv.Optional("jpeg_quality", default=70): cv.int_range(min=1, max=100),
@@ -177,15 +195,16 @@ async def to_code(config):
     await cg.register_component(var, config)
 
     add_idf_component(name="espressif/esp_new_jpeg", ref="1.0.2")
-    if "camera_switch" in config:
+    if len(config["cameras"]) == 2:
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
-        source = await switch.new_switch(config["camera_switch"])
+    if "camera_switch" in config:
+        source = await switch_core.new_switch(config["camera_switch"])
         cg.add(source.set_camera(var))
     for index, camera in enumerate(config["cameras"]):
         cg.add(var.set_source(index, camera["vid"], camera["pid"],
                               camera["uvc_stream_index"], camera["address"]))
-    mode = await select.new_select(config["output_mode"], options=MODES)
-    cg.add(mode.configure(var, MODES.index(config["output_mode"]["initial_option"])))
+    if "output_mode" in config:
+        await register_output_mode(var, config["output_mode"])
     dither = await cg.get_variable(config["dither_id"])
     server = await cg.get_variable(config["server_id"])
     cg.add(var.configure(dither, server, config["jpeg_quality"]))
@@ -236,3 +255,8 @@ async def to_code(config):
         await automation.build_automation(
             trigger, [(UsbUvcCameraImageData, "image")], conf
         )
+
+
+async def register_output_mode(camera, config):
+    mode = await select_core.new_select(config, options=MODES)
+    cg.add(mode.configure(camera, MODES.index(config["initial_option"])))

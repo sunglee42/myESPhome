@@ -37,15 +37,23 @@ usbuvc_custom:
     # Optional second camera. USB addresses are assigned at runtime.
     - vid: 0x349C
       pid: 0x3307
-  camera_switch:
-    name: Camera B
-  output_mode:
-    name: Camera Output
-    initial_option: "400x300 B&W Dither"
   fps: 0
   max_framerate: 10 fps
   idle_framerate: 0 fps
   frame_size_max: 524288
+switch:
+  - platform: usbuvc_custom
+    usbuvc_custom_id: webcam
+    id: camera_switch
+    name: Camera B
+
+select:
+  - platform: usbuvc_custom
+    usbuvc_custom_id: webcam
+    id: camera_output
+    name: Camera Output
+    initial_option: "400x300 B&W Dither"
+
 esp32_camera_web_server:
   - port: 8080
     mode: stream

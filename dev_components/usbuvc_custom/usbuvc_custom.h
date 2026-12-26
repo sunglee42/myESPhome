@@ -123,6 +123,7 @@ class UsbUvcCamera : public camera::Camera {
   void set_resolution(uint16_t w, uint16_t h) { this->width_ = w; this->height_ = h; }
   void set_fps(uint8_t fps)                   { this->fps_ = fps; }
   void set_max_update_interval(uint32_t ms)   { this->max_update_interval_ = ms; }
+  void set_idle_timeout(uint32_t ms) { idle_timeout_ms_ = ms; }
   void set_idle_update_interval(uint32_t ms)  { this->idle_update_interval_ = ms; }
   void set_frame_buffer_count(uint8_t n)      { this->frame_buffer_count_ = n; }
   void set_urb_count(uint8_t n)               { this->urb_count_ = n; }
@@ -212,6 +213,9 @@ class UsbUvcCamera : public camera::Camera {
   uint16_t height_{480};
   uint8_t  fps_{15};
   uint32_t max_update_interval_{66};
+  uint32_t idle_timeout_ms_{0};  // Zero preserves legacy continuous acquisition.
+  uint32_t last_demand_{0};
+  bool start_failed_{false};
   uint32_t idle_update_interval_{10000};
   uint8_t  frame_buffer_count_{3};
   uint8_t  urb_count_{3};

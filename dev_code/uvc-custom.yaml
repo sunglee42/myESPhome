@@ -40,6 +40,8 @@ usbuvc_custom:
   fps: 0
   max_framerate: 10 fps
   idle_framerate: 0 fps
+  start_streaming_at_init: false
+  idle_timeout: 10s  # Stop USB video, keep both USB devices enumerated.
   frame_size_max: 524288
 switch:
   - platform: usbuvc_custom

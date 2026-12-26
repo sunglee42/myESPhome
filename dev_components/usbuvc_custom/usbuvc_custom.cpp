@@ -485,7 +485,11 @@ void UsbUvcCamera::loop() {
   if (observer_) {
     usb_host_client_handle_events(observer_, 0);
     if (dev_connected_ && active_ == desired_ && !disconnected_stream_.load()) {
-      if (first_frame_.exchange(false)) {
+      // After unplugging the selected camera, an idle fallback has no first frame.
+      // Synchronize HA when its handle opens, without waking the remaining camera.
+      const bool idle_fallback = idle_timeout_ms_ && !switching_ && !hardware_running_ &&
+                                 !has_requested_image_() && confirmed_.load() != active_.load();
+      if (first_frame_.exchange(false) || idle_fallback) {
         confirmed_ = active_.load();
         switching_ = false;
         control_->publish_state(confirmed_);
@@ -556,7 +560,7 @@ void UsbUvcCamera::loop() {
     this->current_image_.reset();
 
 #ifndef USE_UVC_LOCAL_PREVIEW
-  if (dev_connected_ && mode_ == 2 && server_->ready() && !hardware_running_)
+  if (!idle_timeout_ms_ && dev_connected_ && mode_ == 2 && server_->ready() && !hardware_running_)
     action_start_stream();
 #endif
 
@@ -566,6 +570,29 @@ void UsbUvcCamera::loop() {
         now - this->last_idle_request_ >= this->idle_update_interval_) {
       this->last_idle_request_ = now;
       this->single_requesters_ |= (1U << static_cast<uint8_t>(camera::IDLE));
+    }
+  }
+
+  if (idle_timeout_ms_ && dev_connected_ && active_ == desired_ && !disconnected_stream_.load()) {
+    // A source change needs one frame to confirm or roll back, even without a viewer.
+    bool demand = switching_ || has_requested_image_();
+#ifndef USE_UVC_LOCAL_PREVIEW
+    if (mode_ == 2 && server_->connected()) demand = true;
+#endif
+    const uint32_t tick = millis();
+    if (demand) {
+      last_demand_ = tick;
+      if (!hardware_running_ && (!start_failed_ || tick - started_ >= 1000))
+        action_start_stream();
+    } else if (hardware_running_ && tick - last_demand_ >= idle_timeout_ms_) {
+      action_stop_stream();
+      if (!hardware_running_) {
+        ESP_LOGI(TAG, "Camera %c idle: USB video stopped", 'A' + active_.load());
+      } else {
+        // A failed stop may have paused transfers. Reopen instead of leaving a stale running flag.
+        disconnected_stream_ = uvc_stream_;
+      }
+      return;
     }
   }
 
@@ -625,17 +652,16 @@ void UsbUvcCamera::loop() {
 
 void UsbUvcCamera::request_image(camera::CameraRequester requester) {
   this->single_requesters_ |= (1U << static_cast<uint8_t>(requester));
-  this->defer([this]() { this->action_start_stream(); });
+  if (!idle_timeout_ms_) this->defer([this]() { this->action_start_stream(); });
 }
 
 void UsbUvcCamera::start_stream(camera::CameraRequester requester) {
   const uint8_t prev = this->stream_requesters_.fetch_or(
       static_cast<uint8_t>(1U << static_cast<uint8_t>(requester)));
   if (prev == 0) {
-    // Hardware stays active for snapshots and the fixed idle heartbeat.
     // Schedule ESPHome automations on the main loop, never the HTTP task.
     this->defer([this]() {
-      this->action_start_stream();
+      if (!idle_timeout_ms_) this->action_start_stream();
       this->fire_stream_start_triggers_();
       for (auto *l : this->listeners_)
         l->on_stream_start();
@@ -785,9 +811,12 @@ void UsbUvcCamera::action_start_stream() {
       xSemaphoreGive(this->stream_mutex_);
       return;
     }
-    started_ = millis();
+    last_demand_ = started_ = millis();
     const esp_err_t err = uvc_host_stream_start(this->uvc_stream_);
     this->hardware_running_ = (err == ESP_OK || err == ESP_ERR_INVALID_STATE);
+    start_failed_ = !hardware_running_;
+    if (idle_timeout_ms_ && hardware_running_)
+      ESP_LOGI(TAG, "Camera %c: USB video started", 'A' + active_.load());
     // INVALID_STATE is the driver's documented "already running" result.
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
       ESP_LOGE(TAG, "Stream start failed: %s", esp_err_to_name(err));
@@ -880,7 +909,8 @@ void UsbUvcCamera::uvc_connect_task_(void *pv) {
     xSemaphoreGive(self->stream_mutex_);
     self->dev_connected_ = true;
 
-    if (self->observer_ || self->start_streaming_at_init_ || self->has_requested_image_()) {
+    if (self->start_streaming_at_init_ ||
+        (!self->idle_timeout_ms_ && (self->observer_ || self->has_requested_image_()))) {
       ESP_LOGI(TAG, "Camera UVC ouverte -- demarrage du stream (auto)");
       self->defer([self]() {
         if (self->active_ == self->desired_ && self->dev_connected_) self->action_start_stream();

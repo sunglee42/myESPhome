@@ -11,6 +11,7 @@ namespace esphome::binary_image_server {
 class Server : public Component {
  public:
   void set_port(uint16_t port) { port_ = port; }
+  bool connected() const { return client_ >= 0; }  // Main loop only, including partial sends.
   bool ready() const { return ready_.load(); }
   void submit(const uint8_t *data) {
     if (!ready()) return;

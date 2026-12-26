@@ -146,6 +146,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_URB_COUNT, default=3): cv.int_range(min=1, max=8),
             cv.Optional(CONF_URB_SIZE, default=10240): cv.int_range(min=512, max=65536),
             cv.Optional(CONF_FRAME_SIZE_MAX, default=0): cv.positive_int,
+            cv.Optional("idle_timeout"): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_START_STREAMING, default=True): cv.boolean,
             cv.Optional(CONF_DOWNSAMPLING_FACTOR, default=1): cv.int_range(min=1, max=60),
             cv.Optional(CONF_CONNECT_TIMEOUT, default="5s"): cv.positive_time_period_milliseconds,
@@ -237,6 +238,8 @@ async def to_code(config):
     cg.add(var.set_urb_count(config[CONF_URB_COUNT]))
     cg.add(var.set_urb_size(config[CONF_URB_SIZE]))
     cg.add(var.set_frame_size_max(config[CONF_FRAME_SIZE_MAX]))
+    if "idle_timeout" in config:
+        cg.add(var.set_idle_timeout(config["idle_timeout"].total_milliseconds))
     cg.add(var.set_start_streaming_at_init(config[CONF_START_STREAMING]))
     cg.add(var.set_downsampling_factor(config[CONF_DOWNSAMPLING_FACTOR]))
     cg.add(var.set_connect_timeout(config[CONF_CONNECT_TIMEOUT].total_milliseconds))

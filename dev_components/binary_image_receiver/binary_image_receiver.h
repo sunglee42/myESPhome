@@ -1,6 +1,7 @@
 #pragma once
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/log.h"
 #include <lwip/sockets.h>
 
 namespace esphome::binary_image_receiver {
@@ -10,6 +11,17 @@ class Receiver : public Component {
   void set_host(const char *ip) {
     address_.sin_family = AF_INET;
     address_.sin_addr.s_addr = inet_addr(ip);
+  }
+  void record_draw() {
+    if (valid_ && fresh_) ++drawn_;
+    fresh_ = false;
+    const uint32_t now = millis();
+    const uint32_t elapsed = now - since_;
+    if (elapsed < 5000) return;
+    ESP_LOGI("rlcd", "400x300 FPS received=%.1f drawn=%.1f",
+             received_ * 1000.0f / elapsed, drawn_ * 1000.0f / elapsed);
+    drawn_ = received_ = 0;
+    since_ = now;
   }
   bool pixel(int x, int y) const {
     if (!valid_ || x < 0 || x >= 400 || y < 0 || y >= 300) return false;
@@ -45,7 +57,8 @@ class Receiver : public Component {
       used_ += n;
       if (used_ == 15000) {
         writing_ = !writing_;
-        valid_ = true;
+        ++received_;
+        fresh_ = valid_ = true;
         used_ = 0;
       }
     } else if (n == 0 || errno != EAGAIN) {
@@ -63,6 +76,8 @@ class Receiver : public Component {
   sockaddr_in address_{};
   int fd_{-1};
   bool writing_{false}, valid_{false}, connecting_{false};
+  uint32_t since_{0}, received_{0}, drawn_{0};
+  bool fresh_{false};
   size_t used_{0};
   uint32_t progress_{0};
   uint8_t frames_[2][15000];

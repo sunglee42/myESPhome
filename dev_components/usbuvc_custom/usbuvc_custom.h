@@ -122,7 +122,10 @@ class UsbUvcCamera : public camera::Camera {
   // ----- Setters codegen --------------------------------------------------
   void set_resolution(uint16_t w, uint16_t h) { this->width_ = w; this->height_ = h; }
   void set_fps(uint8_t fps)                   { this->fps_ = fps; }
-  void set_max_update_interval(uint32_t ms)   { this->max_update_interval_ = ms; }
+  void set_mode_rate(unsigned index, uint32_t ms, float fps) {
+    intervals_[index] = ms;
+    targets_[index] = fps;
+  }
   void set_idle_timeout(uint32_t ms) { idle_timeout_ms_ = ms; }
   void set_idle_update_interval(uint32_t ms)  { this->idle_update_interval_ = ms; }
   void set_frame_buffer_count(uint8_t n)      { this->frame_buffer_count_ = n; }
@@ -212,7 +215,14 @@ class UsbUvcCamera : public camera::Camera {
   uint16_t width_{640};
   uint16_t height_{480};
   uint8_t  fps_{15};
-  uint32_t max_update_interval_{66};
+  uint32_t intervals_[3]{100, 100, 100};
+  float targets_[3]{10, 10, 10};
+#ifndef USE_UVC_LOCAL_PREVIEW
+  void log_rates_(uint32_t now);
+  std::atomic<uint32_t> usb_frames_{0};
+  uint32_t processed_{0}, published_{0}, window_start_{0}, sent_base_{0};
+  int window_key_{-1};
+#endif
   uint32_t idle_timeout_ms_{0};  // Zero preserves legacy continuous acquisition.
   uint32_t last_demand_{0};
   bool start_failed_{false};

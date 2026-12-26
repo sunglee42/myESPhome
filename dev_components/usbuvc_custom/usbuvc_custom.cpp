@@ -383,7 +383,7 @@ void UsbUvcCamera::dump_config() {
       LOG_STR_ARG(camera_log_name(this, 0)),
       (unsigned)this->vid_, (unsigned)this->pid_, (unsigned)this->uvc_stream_index_,
       this->width_, this->height_, this->fps_,
-      (unsigned long)this->max_update_interval_,
+      (unsigned long)this->intervals_[mode_.load()],
       (unsigned long)this->idle_update_interval_,
       this->frame_buffer_count_,
       this->urb_count_, (unsigned long)this->urb_size_,
@@ -478,6 +478,30 @@ void UsbUvcCamera::rollback_() {
   ESP_LOGW(TAG, "Source switch failed, restoring camera %c", 'A' + desired_.load());
 }
 
+#ifndef USE_UVC_LOCAL_PREVIEW
+void UsbUvcCamera::log_rates_(uint32_t now) {
+  const unsigned mode = mode_.load();
+  const unsigned source = active_.load();
+  const int key = hardware_running_ && !disconnected_stream_.load() ? int(source * 3 + mode) : -1;
+  if (key < 0 && window_key_ < 0) return;
+  const uint32_t elapsed = now - window_start_;
+  if (key == window_key_ && elapsed < 5000) return;
+  const uint32_t input = usb_frames_.exchange(0);
+  const uint32_t sent = server_->sent_frames();
+  if (key == window_key_) {
+    const float rate = 1000.0f / elapsed;
+    static const char *const names[] = {"480x320 Color", "126x126 Color", "400x300 B&W Dither"};
+    ESP_LOGI(TAG, "Camera %c %s | FPS target=%.1f USB=%.1f processed=%.1f JPEG=%.1f TCP1bit=%.1f",
+             'A' + source, names[mode], targets_[mode], input * rate, processed_ * rate,
+             published_ * rate, (sent - sent_base_) * rate);
+  }
+  window_key_ = key;
+  window_start_ = now;
+  sent_base_ = sent;
+  processed_ = published_ = 0;
+}
+#endif
+
 void UsbUvcCamera::loop() {
   if (!frame_queue_) return;
   const uint32_t now = App.get_loop_component_start_time();
@@ -499,6 +523,9 @@ void UsbUvcCamera::loop() {
     }
   }
 
+#ifndef USE_UVC_LOCAL_PREVIEW
+  log_rates_(now);
+#endif
   // Driver callbacks only signal disconnect. All image ownership changes stay
   // on the main loop; HTTP readers may still hold the last driver buffer.
   if (job_) {
@@ -511,6 +538,7 @@ void UsbUvcCamera::loop() {
       if (observer_ && !received_.exchange(true)) first_frame_ = true;
       if (on_rgb) on_rgb(result.output);
 #else
+      ++processed_;
       if (result.mono) server_->submit(result.packed);
       if (result.length > 0) {
         uint8_t mask = single_requesters_.exchange(0) | stream_requesters_;
@@ -598,7 +626,7 @@ void UsbUvcCamera::loop() {
 
   // Leave the newest pending frame available until the delivery deadline.
   // The USB callback replaces it as newer frames arrive.
-  if (has_requested_image_() && now - last_update_ < max_update_interval_)
+  if (has_requested_image_() && now - last_update_ < intervals_[mode_.load()])
     return;
 
   // --- Vide la queue des frames entrantes ----------------------------------
@@ -700,6 +728,7 @@ bool UsbUvcCamera::on_frame_(const uvc_host_frame_t *frame) {
   // With the display off there is no decoder consumer to confirm a switch.
   if (observer_ && !has_requested_image_() && !received_.exchange(true)) {
 #else
+  usb_frames_.fetch_add(1, std::memory_order_relaxed);
   if (observer_ && !received_.exchange(true)) {
 #endif
     first_frame_ = true;
@@ -765,6 +794,9 @@ void UsbUvcCamera::dispatch_new_image_(PendingFrame &pf) {
 }
 
 void UsbUvcCamera::notify_image_() {
+#ifndef USE_UVC_LOCAL_PREVIEW
+  ++published_;
+#endif
   for (auto *listener : this->listeners_)
     listener->on_camera_image(this->current_image_);
 

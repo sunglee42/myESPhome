@@ -11,6 +11,7 @@ namespace esphome::binary_image_server {
 class Server : public Component {
  public:
   void set_port(uint16_t port) { port_ = port; }
+  uint32_t sent_frames() const { return sent_frames_; }
   bool connected() const { return client_ >= 0; }  // Main loop only, including partial sends.
   bool ready() const { return ready_.load(); }
   void submit(const uint8_t *data) {
@@ -50,6 +51,7 @@ class Server : public Component {
       last_progress_ = millis();
       sent_ += n;
       ready_ = sent_ == sizeof(frame_);
+      if (ready_) ++sent_frames_;
     } else if (n == 0 || errno != EAGAIN || millis() - last_progress_ > 1500) {
       reset_client();
     }
@@ -81,6 +83,7 @@ class Server : public Component {
   int listener_{-1}, client_{-1};
   std::atomic<bool> ready_{false};
   uint32_t last_progress_{0};
+  uint32_t sent_frames_{0};
   size_t sent_{0};
   uint8_t frame_[15000];
 };

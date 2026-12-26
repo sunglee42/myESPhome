@@ -7,6 +7,8 @@ a USB Video Class device instead of a parallel-bus sensor.
 
 # Derived from usbuvc_trial by @SeByDocKy.
 
+import math
+from esphome.core import CORE
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import automation, final_validate as fv
@@ -139,6 +141,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MAX_FRAMERATE, default="10 fps"): cv.All(
                 cv.framerate, cv.Range(min=0, min_included=False, max=10)
             ),
+            cv.Optional("color_126_framerate"): cv.All(cv.framerate, cv.Range(min=1, max=30)),
+            cv.Optional("mono_400_framerate"): cv.All(cv.framerate, cv.Range(min=1, max=30)),
             cv.Optional(CONF_IDLE_FRAMERATE, default="0 fps"): cv.All(
                 cv.framerate, cv.Range(min=0, max=1)
             ),
@@ -228,7 +232,8 @@ async def to_code(config):
     cg.add(var.set_resolution(480, 320))
     cg.add(var.set_fps(config[CONF_FPS]))
 
-    cg.add(var.set_max_update_interval(int(1000 / config[CONF_MAX_FRAMERATE])))
+    for index, fps in enumerate(mode_rates(config)):
+        cg.add(var.set_mode_rate(index, math.ceil(1000 / fps), fps))
     if config[CONF_IDLE_FRAMERATE] == 0:
         cg.add(var.set_idle_update_interval(0))
     else:
@@ -276,6 +281,13 @@ async def to_code(config):
         )
 
 
+def mode_rates(config):
+    default = config[CONF_MAX_FRAMERATE]
+    return [default, config.get("color_126_framerate", default), config.get("mono_400_framerate", default)]
+
+
 async def register_output_mode(camera, config):
-    mode = await select_core.new_select(config, options=MODES)
+    rates = mode_rates(CORE.config["usbuvc_custom"])
+    options = [f"{name} ({fps:g} FPS)" for name, fps in zip(MODES, rates)]
+    mode = await select_core.new_select(config, options=options)
     cg.add(mode.configure(camera, MODES.index(config["initial_option"])))

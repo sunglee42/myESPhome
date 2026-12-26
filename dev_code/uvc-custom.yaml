@@ -5,12 +5,15 @@ esp32:
   cpu_frequency: 240MHz
   framework:
     type: esp-idf
+    sdkconfig_options:
+      CONFIG_LWIP_TCP_SND_BUF_DEFAULT: "32768"
     advanced:
       flash_chip: boya
 psram:
   mode: octal
   speed: 80MHz
 wifi:
+  power_save_mode: none
   ssid: !secret wifi_ssid
   password: !secret wifi_password
 logger:

@@ -221,6 +221,7 @@ class UsbUvcCamera : public camera::Camera {
   void log_rates_(uint32_t now);
   std::atomic<uint32_t> usb_frames_{0};
   uint32_t processed_{0}, published_{0}, window_start_{0}, sent_base_{0};
+  uint32_t decode_total_{0}, pixel_total_{0}, encode_total_{0};
   int window_key_{-1};
 #endif
   uint32_t idle_timeout_ms_{0};  // Zero preserves legacy continuous acquisition.
@@ -274,7 +275,7 @@ class UsbUvcCamera : public camera::Camera {
   // --- Helpers internes ----------------------------------------------------
   bool has_requested_image_() const {
 #ifndef USE_UVC_LOCAL_PREVIEW
-    if (mode_ == 2 && server_->ready()) return true;
+    if (mode_ == 2 && server_->connected()) return true;
 #endif
     return single_requesters_ != 0 || stream_requesters_ != 0;
   }

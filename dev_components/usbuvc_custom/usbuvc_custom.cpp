@@ -494,10 +494,18 @@ void UsbUvcCamera::log_rates_(uint32_t now) {
     ESP_LOGI(TAG, "Camera %c %s | FPS target=%.1f USB=%.1f processed=%.1f JPEG=%.1f TCP1bit=%.1f",
              'A' + source, names[mode], targets_[mode], input * rate, processed_ * rate,
              published_ * rate, (sent - sent_base_) * rate);
+    if (mode != 0) {
+      const float ms = processed_ ? 0.001f / processed_ : 0;
+      ESP_LOGI(TAG, "avg ms decode=%.1f pixels=%.1f encode=%.1f | internal free=%u min=%u",
+               decode_total_ * ms, pixel_total_ * ms, encode_total_ * ms,
+               (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+               (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    }
   }
   window_key_ = key;
   window_start_ = now;
   sent_base_ = sent;
+  decode_total_ = pixel_total_ = encode_total_ = 0;
   processed_ = published_ = 0;
 }
 #endif
@@ -539,6 +547,9 @@ void UsbUvcCamera::loop() {
       if (on_rgb) on_rgb(result.output);
 #else
       ++processed_;
+      decode_total_ += result.decode_us;
+      pixel_total_ += result.pixel_us;
+      encode_total_ += result.encode_us;
       if (result.mono) server_->submit(result.packed);
       if (result.length > 0) {
         uint8_t mask = single_requesters_.exchange(0) | stream_requesters_;
@@ -588,7 +599,7 @@ void UsbUvcCamera::loop() {
     this->current_image_.reset();
 
 #ifndef USE_UVC_LOCAL_PREVIEW
-  if (!idle_timeout_ms_ && dev_connected_ && mode_ == 2 && server_->ready() && !hardware_running_)
+  if (!idle_timeout_ms_ && dev_connected_ && mode_ == 2 && server_->connected() && !hardware_running_)
     action_start_stream();
 #endif
 

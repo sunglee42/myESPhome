@@ -3,6 +3,8 @@
 #include "esphome/core/hal.h"
 #include "esphome/components/network/util.h"
 #include <lwip/sockets.h>
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 #include <atomic>
 #include <cstring>
 
@@ -12,17 +14,30 @@ class Server : public Component {
  public:
   void set_port(uint16_t port) { port_ = port; }
   uint32_t sent_frames() const { return sent_frames_; }
-  bool connected() const { return client_ >= 0; }  // Main loop only, including partial sends.
-  bool ready() const { return ready_.load(); }
+  void setup() override {
+    frames_ = RAMAllocator<uint8_t>().allocate(2 * FRAME_BYTES);
+    if (!frames_) {
+      ESP_LOGE("uvc_tcp", "Cannot allocate two 1-bit frames");
+      mark_failed();
+    }
+  }
+  bool connected() const { return connected_.load(); }
   void submit(const uint8_t *data) {
-    if (!ready()) return;
-    memcpy(frame_, data, sizeof(frame_));
-    sent_ = 0;
-    last_progress_ = millis();
-    ready_ = false;
+    if (!connected()) return;
+    // Never replace the tail of a partially transmitted frame.
+    if (sending_) {
+      if (pending_) ++replaced_;
+      memcpy(frames_ + FRAME_BYTES * !slot_, data, FRAME_BYTES);
+      pending_ = true;
+    } else {
+      memcpy(frames_ + FRAME_BYTES * slot_, data, FRAME_BYTES);
+      begin_frame_();
+    }
   }
   void reset_client() {
-    ready_ = false;
+    connected_ = false;
+    sending_ = pending_ = false;
+    sent_ = 0;
     if (client_ >= 0) lwip_close(client_);
     client_ = -1;
   }
@@ -38,25 +53,59 @@ class Server : public Component {
       client_ = lwip_accept(listener_, nullptr, nullptr);
       if (client_ < 0) return;
       if (lwip_fcntl(client_, F_SETFL, O_NONBLOCK) < 0) return reset_client();
-      ready_ = true;
+      int one = 1;
+      if (lwip_setsockopt(client_, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0)
+        ESP_LOGW("uvc_tcp", "TCP_NODELAY failed: %d", errno);
+      connected_ = true;
+      stats_since_ = millis();
+      completed_ = replaced_ = send_us_ = wait_us_ = 0;
     }
-    if (ready()) {
+    const uint32_t now = millis();
+    if (now - stats_since_ >= 5000) {
+      const float ms = completed_ ? 0.001f / completed_ : 0;
+      ESP_LOGI("uvc_tcp", "frames=%u replaced=%u avg ms send=%.1f wait=%.1f",
+               (unsigned) completed_, (unsigned) replaced_, send_us_ * ms, wait_us_ * ms);
+      stats_since_ = now;
+      completed_ = replaced_ = send_us_ = wait_us_ = 0;
+    }
+    if (!sending_) {
       char byte;
       int n = lwip_recv(client_, &byte, 1, MSG_DONTWAIT);
-      if (n >= 0 || errno != EAGAIN) reset_client();
+      if (n >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) reset_client();
       return;
     }
-    int n = lwip_send(client_, frame_ + sent_, sizeof(frame_) - sent_, MSG_DONTWAIT);
-    if (n > 0) {
+    for (int i = 0; i < 8 && sending_; ++i) {
+      const uint32_t start = micros();
+      int n = lwip_send(client_, frames_ + slot_ * FRAME_BYTES + sent_, FRAME_BYTES - sent_, MSG_DONTWAIT);
+      const int error = errno;
+      call_us_ += micros() - start;
+      if (n <= 0) {
+        if (!n || (error != EAGAIN && error != EWOULDBLOCK) || millis() - last_progress_ > 1500)
+          reset_client();
+        break;
+      }
       last_progress_ = millis();
       sent_ += n;
-      ready_ = sent_ == sizeof(frame_);
-      if (ready_) ++sent_frames_;
-    } else if (n == 0 || errno != EAGAIN || millis() - last_progress_ > 1500) {
-      reset_client();
+      if (sent_ != FRAME_BYTES) continue;
+      ++sent_frames_;
+      ++completed_;
+      send_us_ += call_us_;
+      wait_us_ += micros() - started_us_ - call_us_;
+      sending_ = false;
+      if (pending_) {
+        slot_ = !slot_;
+        pending_ = false;
+        begin_frame_();
+      }
     }
   }
  protected:
+  void begin_frame_() {
+    sending_ = true;
+    sent_ = call_us_ = 0;
+    last_progress_ = millis();
+    started_us_ = micros();
+  }
   bool open_listener_() {
     const uint32_t now = millis();
     if (retried_ && now - last_attempt_ < 3000) return false;
@@ -81,10 +130,14 @@ class Server : public Component {
   uint32_t last_attempt_{0};
   uint16_t port_{8082};
   int listener_{-1}, client_{-1};
-  std::atomic<bool> ready_{false};
+  std::atomic<bool> connected_{false};
+  bool slot_{false}, sending_{false}, pending_{false};
+  uint32_t started_us_{0}, call_us_{0}, stats_since_{0};
+  uint32_t completed_{0}, replaced_{0}, send_us_{0}, wait_us_{0};
   uint32_t last_progress_{0};
   uint32_t sent_frames_{0};
   size_t sent_{0};
-  uint8_t frame_[15000];
+  static constexpr size_t FRAME_BYTES = 15000;
+  uint8_t *frames_{};
 };
 }

@@ -3,6 +3,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include <lwip/sockets.h>
+#include "esp_heap_caps.h"
 
 namespace esphome::binary_image_receiver {
 class Receiver : public Component {
@@ -12,23 +13,35 @@ class Receiver : public Component {
     address_.sin_family = AF_INET;
     address_.sin_addr.s_addr = inet_addr(ip);
   }
-  void record_draw() {
-    if (valid_ && fresh_) ++drawn_;
+  bool needs_update() const { return fresh_; }
+  void record_render(uint32_t us) { render_us_ = us; }
+  void record_update(uint32_t us) {
+    if (valid_ && fresh_) {
+      ++drawn_;
+      render_total_ += render_us_;
+      update_total_ += us;
+    }
     fresh_ = false;
-    const uint32_t now = millis();
-    const uint32_t elapsed = now - since_;
-    if (elapsed < 5000) return;
-    ESP_LOGI("rlcd", "400x300 FPS received=%.1f drawn=%.1f",
-             received_ * 1000.0f / elapsed, drawn_ * 1000.0f / elapsed);
-    drawn_ = received_ = 0;
-    since_ = now;
   }
+  // Compatibility with the previous periodically refreshed display YAML.
+  void record_draw() { record_update(0); }
   bool pixel(int x, int y) const {
     if (!valid_ || x < 0 || x >= 400 || y < 0 || y >= 300) return false;
     return frames_[!writing_][50 * y + x / 8] & (128 >> (x % 8));
   }
   void loop() override {
     const auto now = millis();
+    const uint32_t elapsed = now - since_;
+    if (elapsed >= 5000) {
+      const float ms = drawn_ ? 0.001f / drawn_ : 0;
+      ESP_LOGI("rlcd", "FPS received=%.1f drawn=%.1f | avg ms draw=%.1f update=%.1f | internal free=%u min=%u",
+               received_ * 1000.0f / elapsed, drawn_ * 1000.0f / elapsed,
+               render_total_ * ms, update_total_ * ms,
+               (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+               (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+      since_ = now;
+      received_ = drawn_ = render_total_ = update_total_ = 0;
+    }
     if (fd_ < 0) {
       if (now - progress_ < 1000) return;
       progress_ = now;
@@ -51,8 +64,13 @@ class Receiver : public Component {
       if (lwip_getsockopt(fd_, SOL_SOCKET, SO_ERROR, &error, &len) || error) return disconnect_();
       connecting_ = false;
     }
-    int n = lwip_recv(fd_, frames_[writing_] + used_, 15000 - used_, MSG_DONTWAIT);
-    if (n > 0) {
+    // Drain available chunks without blocking or starving other components.
+    for (int i = 0; i < 24; ++i) {
+      int n = lwip_recv(fd_, frames_[writing_] + used_, 15000 - used_, MSG_DONTWAIT);
+      if (n <= 0) {
+        if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) disconnect_();
+        break;
+      }
       progress_ = now;
       used_ += n;
       if (used_ == 15000) {
@@ -61,8 +79,6 @@ class Receiver : public Component {
         fresh_ = valid_ = true;
         used_ = 0;
       }
-    } else if (n == 0 || errno != EAGAIN) {
-      disconnect_();
     }
   }
  protected:
@@ -70,6 +86,7 @@ class Receiver : public Component {
     lwip_close(fd_);
     fd_ = -1;
     used_ = 0;
+    fresh_ = true;  // Clear a stale picture once.
     valid_ = false;
     progress_ = millis();
   }
@@ -77,7 +94,8 @@ class Receiver : public Component {
   int fd_{-1};
   bool writing_{false}, valid_{false}, connecting_{false};
   uint32_t since_{0}, received_{0}, drawn_{0};
-  bool fresh_{false};
+  uint32_t render_us_{0}, render_total_{0}, update_total_{0};
+  bool fresh_{true};
   size_t used_{0};
   uint32_t progress_{0};
   uint8_t frames_[2][15000];

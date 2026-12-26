@@ -4,10 +4,13 @@ esp32:
   board: esp32-s3-devkitc-1
   framework:
     type: esp-idf
+    sdkconfig_options:
+      CONFIG_LWIP_TCP_WND_DEFAULT: "32768"
 psram:
   mode: octal
   speed: 80MHz
 wifi:
+  power_save_mode: none
   ssid: !secret wifi_ssid
   password: !secret wifi_password
 logger:
@@ -30,6 +33,7 @@ spi:
   mosi_pin: GPIO12
 display:
   - platform: st7305_rlcd
+    id: panel
     model: WAVESHARE_400X300
     width: 400
     height: 300
@@ -37,10 +41,21 @@ display:
     dc_pin: GPIO5
     reset_pin: GPIO41
     data_rate: 8MHz
-    update_interval: 67ms  # ~15 FPS
+    update_interval: never
     lambda: |-
-      id(video).record_draw();
+      const uint32_t start = micros();
       for (int y = 0; y < 300; ++y)
         for (int x = 0; x < 400; ++x)
           if (!id(video).pixel(x, y))
             it.draw_pixel_at(x, y, COLOR_ON);
+
+      id(video).record_render(micros() - start);
+
+interval:
+  - interval: 10ms
+    then:
+      - lambda: |-
+          if (!id(video).needs_update() || id(panel).is_failed()) return;
+          const uint32_t start = micros();
+          id(panel).update();
+          id(video).record_update(micros() - start);

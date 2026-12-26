@@ -43,6 +43,7 @@ usbuvc_custom:
   fps: 0
   max_framerate: 15 fps  # Default and 480x320
   color_126_framerate: 15 fps
+  mono_400_jpeg: false  # 400x300 only: TCP 8082, no HA/HTTP JPEG or snapshots
   mono_400_framerate: 15 fps
   idle_framerate: 0 fps
   start_streaming_at_init: false

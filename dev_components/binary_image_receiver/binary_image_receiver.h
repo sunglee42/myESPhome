@@ -4,6 +4,8 @@
 #include "esphome/core/log.h"
 #include <lwip/sockets.h>
 #include "esp_heap_caps.h"
+#include "esphome/core/helpers.h"
+#include <cstring>
 
 namespace esphome::binary_image_receiver {
 class Receiver : public Component {
@@ -14,6 +16,32 @@ class Receiver : public Component {
     address_.sin_addr.s_addr = inet_addr(ip);
   }
   bool needs_update() const { return fresh_; }
+  // Compare with the last drawn frame, not the previous TCP frame (frames may be skipped).
+  template<typename Draw>
+  void draw_changes(Draw draw) {
+    if (!cache_attempted_) {
+      cache_attempted_ = true;
+      displayed_ = RAMAllocator<uint8_t>().allocate(15000);
+    }
+    const auto *src = frames_[!writing_];
+    for (int y = 0; y < 300; ++y) {
+      for (int x = 0; x < 400; x += 8) {
+        const int i = y * 50 + (x >> 3);
+        const uint8_t pixels = valid_ ? src[i] : 0;
+        unsigned changed = cached_ ? (pixels ^ displayed_[i]) : 255;
+        while (changed) {
+          const unsigned bit = __builtin_ctz(changed);
+          draw(x + 7 - bit, y, !(pixels & (1U << bit)));
+          changed &= changed - 1;
+        }
+      }
+    }
+    if (displayed_) {
+      if (valid_) memcpy(displayed_, src, 15000);
+      else memset(displayed_, 0, 15000);
+      cached_ = true;
+    }
+  }
   void record_render(uint32_t us) { render_us_ = us; }
   void record_update(uint32_t us) {
     if (valid_ && fresh_) {
@@ -98,6 +126,8 @@ class Receiver : public Component {
   bool fresh_{true};
   size_t used_{0};
   uint32_t progress_{0};
+  bool cache_attempted_{false}, cached_{false};
+  uint8_t *displayed_{};
   uint8_t frames_[2][15000];
 };
 }

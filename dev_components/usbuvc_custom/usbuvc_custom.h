@@ -183,10 +183,11 @@ class UsbUvcCamera : public camera::Camera {
   void start_host();
   void (*on_rgb)(uint8_t *) = nullptr;
 #else
-  void configure(image_dither::Dither *dither, binary_image_server::Server *server, uint8_t quality) {
+  void configure(image_dither::Dither *dither, binary_image_server::Server *server, uint8_t quality, bool mono_jpeg) {
     server_ = server;
     processor_.dither = dither;
     processor_.quality = quality;
+    processor_.mono_jpeg = mono_jpeg;
   }
 #endif
   void set_source(int i, uint16_t vid, uint16_t pid, uint8_t stream, uint8_t address) {
@@ -203,6 +204,7 @@ class UsbUvcCamera : public camera::Camera {
     if (mode_.exchange(mode) != mode) {
       discard_ = true;
 #ifndef USE_UVC_LOCAL_PREVIEW
+      if (mono_only_()) single_requesters_ = 0;
       if (server_) server_->reset_client();
 #endif
     }
@@ -273,9 +275,16 @@ class UsbUvcCamera : public camera::Camera {
   TaskHandle_t uvc_task_handle_{nullptr};
 
   // --- Helpers internes ----------------------------------------------------
+  bool mono_only_() const {
+#ifdef USE_UVC_LOCAL_PREVIEW
+    return false;
+#else
+    return mode_ == 2 && !processor_.mono_jpeg;
+#endif
+  }
   bool has_requested_image_() const {
 #ifndef USE_UVC_LOCAL_PREVIEW
-    if (mode_ == 2 && server_->connected()) return true;
+    if (mode_ == 2 && (server_->connected() || mono_only_())) return server_->connected();
 #endif
     return single_requesters_ != 0 || stream_requesters_ != 0;
   }

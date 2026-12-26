@@ -604,7 +604,7 @@ void UsbUvcCamera::loop() {
 #endif
 
   // --- Idle heartbeat -------------------------------------------------------
-  if (!this->has_requested_image_()) {
+  if (!mono_only_() && !this->has_requested_image_()) {
     if (this->idle_update_interval_ > 0 &&
         now - this->last_idle_request_ >= this->idle_update_interval_) {
       this->last_idle_request_ = now;
@@ -658,7 +658,7 @@ void UsbUvcCamera::loop() {
 
     // Image courante encore en lecture : relache et sort
     // (on repassera au prochain cycle de loop)
-    if (!this->can_release_image_()) {
+    if (!mono_only_() && !this->can_release_image_()) {
       if (pf.frame != nullptr) uvc_host_frame_return(this->uvc_stream_, const_cast<uvc_host_frame_t *>(pf.frame));
       break;
     }
@@ -673,7 +673,7 @@ void UsbUvcCamera::loop() {
     if (mode_ != 0) {
 #ifndef USE_UVC_LOCAL_PREVIEW
       processor_.mono = mode_ == 2;
-      processor_.encode = single_requesters_ != 0 || stream_requesters_ != 0;
+      processor_.encode = !mono_only_() && (single_requesters_ != 0 || stream_requesters_ != 0);
 #endif
       job_ = pf.frame;
       done_ = false;
@@ -690,6 +690,7 @@ void UsbUvcCamera::loop() {
 // ===========================================================================
 
 void UsbUvcCamera::request_image(camera::CameraRequester requester) {
+  if (mono_only_()) return;
   this->single_requesters_ |= (1U << static_cast<uint8_t>(requester));
   if (!idle_timeout_ms_) this->defer([this]() { this->action_start_stream(); });
 }
@@ -700,7 +701,7 @@ void UsbUvcCamera::start_stream(camera::CameraRequester requester) {
   if (prev == 0) {
     // Schedule ESPHome automations on the main loop, never the HTTP task.
     this->defer([this]() {
-      if (!idle_timeout_ms_) this->action_start_stream();
+      if (!idle_timeout_ms_ && !mono_only_()) this->action_start_stream();
       this->fire_stream_start_triggers_();
       for (auto *l : this->listeners_)
         l->on_stream_start();

@@ -13,6 +13,7 @@ namespace esphome::usbuvc_custom {
 struct Processor {
 #ifndef USE_UVC_LOCAL_PREVIEW
   image_dither::Dither *dither;
+  bool mono_jpeg{true};
 #endif
   uint8_t quality;
   uint8_t *pixels{}, *output{}, *packed{};
@@ -41,7 +42,7 @@ struct Processor {
     if (!pixels || !output) return false;
 #else
     pixels = allocate(480 * 320 * 2);
-    output = allocate(400 * 300);
+    output = allocate(mono_jpeg ? 400 * 300 : 126 * 126 * 2);
     packed = allocate(15000);
     jpeg = allocate(CAPACITY);
     if (!pixels || !output || !packed || !jpeg) return false;

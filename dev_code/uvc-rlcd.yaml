@@ -42,13 +42,12 @@ display:
     reset_pin: GPIO41
     data_rate: 8MHz
     update_interval: never
+    auto_clear_enabled: false
     lambda: |-
       const uint32_t start = micros();
-      for (int y = 0; y < 300; ++y)
-        for (int x = 0; x < 400; ++x)
-          if (!id(video).pixel(x, y))
-            it.draw_pixel_at(x, y, COLOR_ON);
-
+      id(video).draw_changes([&it](int x, int y, bool black) {
+        it.draw_pixel_at(x, y, black ? COLOR_ON : COLOR_OFF);
+      });
       id(video).record_render(micros() - start);
 
 interval:

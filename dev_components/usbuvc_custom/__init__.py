@@ -142,6 +142,7 @@ CONFIG_SCHEMA = cv.All(
                 cv.framerate, cv.Range(min=0, min_included=False, max=15)
             ),
             cv.Optional("color_126_framerate"): cv.All(cv.framerate, cv.Range(min=1, max=30)),
+            cv.Optional("mono_400_jpeg", default=True): cv.boolean,
             cv.Optional("mono_400_framerate"): cv.All(cv.framerate, cv.Range(min=1, max=30)),
             cv.Optional(CONF_IDLE_FRAMERATE, default="0 fps"): cv.All(
                 cv.framerate, cv.Range(min=0, max=1)
@@ -228,7 +229,7 @@ async def to_code(config):
     else:
         dither = await cg.get_variable(config["dither_id"])
         server = await cg.get_variable(config["server_id"])
-        cg.add(var.configure(dither, server, config["jpeg_quality"]))
+        cg.add(var.configure(dither, server, config["jpeg_quality"], config["mono_400_jpeg"]))
     cg.add(var.set_resolution(480, 320))
     cg.add(var.set_fps(config[CONF_FPS]))
 

@@ -41,7 +41,7 @@ usbuvc_custom:
     - vid: 0x349C
       pid: 0x3307
   fps: 0
-  max_framerate: 10 fps  # Default and 480x320
+  max_framerate: 15 fps  # Default and 480x320
   color_126_framerate: 15 fps
   mono_400_framerate: 15 fps
   idle_framerate: 0 fps

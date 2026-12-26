@@ -139,7 +139,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional("resolution", default="480X320"): cv.one_of("480X320"),
             cv.Optional(CONF_FPS, default=0): cv.int_range(min=0, max=60),
             cv.Optional(CONF_MAX_FRAMERATE, default="10 fps"): cv.All(
-                cv.framerate, cv.Range(min=0, min_included=False, max=10)
+                cv.framerate, cv.Range(min=0, min_included=False, max=15)
             ),
             cv.Optional("color_126_framerate"): cv.All(cv.framerate, cv.Range(min=1, max=30)),
             cv.Optional("mono_400_framerate"): cv.All(cv.framerate, cv.Range(min=1, max=30)),

@@ -216,9 +216,19 @@ UsbUvcImageTrigger::UsbUvcImageTrigger(UsbUvcCamera *parent) {
 // ===========================================================================
 
 void UsbUvcCamera::setup() {
+#ifdef USE_UVC_LOCAL_PREVIEW
+  // Wait for the panel power sequence and countdown.
+}
+void UsbUvcCamera::start_host() {
+  if (frame_queue_ || is_failed()) return;
+  mode_ = 1;
+  ESP_LOGI(TAG, "Local esp_new_jpeg 192x128 -> 126x126 RGB565, no encoder");
+#endif
+#ifndef USE_UVC_LOCAL_PREVIEW
   // Enregistre cette instance comme la caméra globale.
   // L'API server appelle camera::Camera::instance() pour obtenir ce pointeur.
   camera::Camera::global_camera = this;
+#endif
 
   this->last_update_       = millis();
   this->last_idle_request_ = millis();
@@ -233,6 +243,7 @@ void UsbUvcCamera::setup() {
           App.wake_loop_threadsafe();
         }
       }, "uvc_pixels", 8192, this, 2, &worker_) != pdPASS) {
+    ESP_LOGE(TAG, "Cannot allocate image buffers or pixel task");
     mark_failed();
     return;
   }
@@ -433,7 +444,9 @@ void UsbUvcCamera::unplug_(usb_device_handle_t device) {
       desired_ = addresses_[1 - i] ? 1 - i : 0;
       discard_ = true;
       switching_ = false;
+#ifndef USE_UVC_LOCAL_PREVIEW
       server_->reset_client();
+#endif
       if (!addresses_[desired_]) {
         confirmed_ = 0;
         control_->publish_state(false);
@@ -452,7 +465,9 @@ void UsbUvcCamera::choose(bool b) {
   switching_ = true;
   desired_ = b;
   discard_ = true;
+#ifndef USE_UVC_LOCAL_PREVIEW
   server_->reset_client();
+#endif
 }
 
 void UsbUvcCamera::rollback_() {
@@ -464,6 +479,7 @@ void UsbUvcCamera::rollback_() {
 }
 
 void UsbUvcCamera::loop() {
+  if (!frame_queue_) return;
   const uint32_t now = App.get_loop_component_start_time();
 
   if (observer_) {
@@ -487,12 +503,17 @@ void UsbUvcCamera::loop() {
     job_ = nullptr;
     auto &result = processor_;
     if (!discard_ && !disconnected_stream_.load() && result.valid) {
+#ifdef USE_UVC_LOCAL_PREVIEW
+      if (observer_ && !received_.exchange(true)) first_frame_ = true;
+      if (on_rgb) on_rgb(result.output);
+#else
       if (result.mono) server_->submit(result.packed);
       if (result.length > 0) {
         uint8_t mask = single_requesters_.exchange(0) | stream_requesters_;
         current_image_ = std::make_shared<UsbUvcImage>(result.jpeg, result.length, mask);
         notify_image_();
       }
+#endif
     }
     if (!discard_ && result.valid) {
       ESP_LOGV(TAG, "decode=%u us, pixels=%u us, encode=%u us, JPEG=%d B",
@@ -534,8 +555,10 @@ void UsbUvcCamera::loop() {
   if (this->can_release_image_())
     this->current_image_.reset();
 
+#ifndef USE_UVC_LOCAL_PREVIEW
   if (dev_connected_ && mode_ == 2 && server_->ready() && !hardware_running_)
     action_start_stream();
+#endif
 
   // --- Idle heartbeat -------------------------------------------------------
   if (!this->has_requested_image_()) {
@@ -582,8 +605,10 @@ void UsbUvcCamera::loop() {
     discard_ = false;
     last_update_ = now;
     if (mode_ != 0) {
+#ifndef USE_UVC_LOCAL_PREVIEW
       processor_.mono = mode_ == 2;
       processor_.encode = single_requesters_ != 0 || stream_requesters_ != 0;
+#endif
       job_ = pf.frame;
       done_ = false;
       xTaskNotifyGive(worker_);
@@ -645,7 +670,12 @@ bool UsbUvcCamera::on_frame_(const uvc_host_frame_t *frame) {
   if (frame->data_len == 0 || disconnected_stream_.load() || desired_ != active_)
     return true;  // return immediately, nothing to do
 
+#ifdef USE_UVC_LOCAL_PREVIEW
+  // With the display off there is no decoder consumer to confirm a switch.
+  if (observer_ && !has_requested_image_() && !received_.exchange(true)) {
+#else
   if (observer_ && !received_.exchange(true)) {
+#endif
     first_frame_ = true;
     App.wake_loop_threadsafe();
   }

@@ -19,7 +19,9 @@
 
 #include <memory>
 #include "processor.h"
+#ifndef USE_UVC_LOCAL_PREVIEW
 #include "esphome/components/binary_image_server/binary_image_server.h"
+#endif
 #include "esphome/components/select/select.h"
 #include "esphome/components/switch/switch.h"
 #include <vector>
@@ -151,7 +153,9 @@ class UsbUvcCamera : public camera::Camera {
     uint8_t stream, address;
   } sources_[2]{};
   std::atomic<uint8_t> desired_{0}, active_{0}, mode_{0};
+#ifndef USE_UVC_LOCAL_PREVIEW
   binary_image_server::Server *server_{};
+#endif
   switch_::Switch *control_{};
   usb_host_client_handle_t observer_{};
   usb_device_handle_t devices_[2]{};
@@ -170,11 +174,17 @@ class UsbUvcCamera : public camera::Camera {
   bool discard_{false};
   void notify_image_();
  public:
+  bool camera_b_present() const { return addresses_[1].load() != 0; }
+#ifdef USE_UVC_LOCAL_PREVIEW
+  void start_host();
+  void (*on_rgb)(uint8_t *) = nullptr;
+#else
   void configure(image_dither::Dither *dither, binary_image_server::Server *server, uint8_t quality) {
     server_ = server;
     processor_.dither = dither;
     processor_.quality = quality;
   }
+#endif
   void set_source(int i, uint16_t vid, uint16_t pid, uint8_t stream, uint8_t address) {
     sources_[i] = {vid, pid, stream, address};
     if (!i) {
@@ -188,7 +198,9 @@ class UsbUvcCamera : public camera::Camera {
   void set_mode(uint8_t mode) {
     if (mode_.exchange(mode) != mode) {
       discard_ = true;
+#ifndef USE_UVC_LOCAL_PREVIEW
       if (server_) server_->reset_client();
+#endif
     }
   }
  protected:
@@ -247,7 +259,10 @@ class UsbUvcCamera : public camera::Camera {
 
   // --- Helpers internes ----------------------------------------------------
   bool has_requested_image_() const {
-    return single_requesters_ != 0 || stream_requesters_ != 0 || (mode_ == 2 && server_->ready());
+#ifndef USE_UVC_LOCAL_PREVIEW
+    if (mode_ == 2 && server_->ready()) return true;
+#endif
+    return single_requesters_ != 0 || stream_requesters_ != 0;
   }
   bool can_release_image_() const {
     return !this->current_image_ || this->current_image_.use_count() == 1;

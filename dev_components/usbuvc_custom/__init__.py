@@ -11,8 +11,6 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import automation, final_validate as fv
 from esphome.components import select as select_core, switch as switch_core
-from esphome.components.binary_image_server import Server
-from esphome.components.image_dither import Dither
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.const import (
     CONF_ID,
@@ -20,7 +18,11 @@ from esphome.const import (
 )
 from esphome.core.entity_helpers import setup_entity
 
-DEPENDENCIES = ["esp32", "psram", "image_dither", "binary_image_server"]
+# Declare types without importing optional external components in local builds.
+Server = cg.esphome_ns.namespace("binary_image_server").class_("Server", cg.Component)
+Dither = cg.esphome_ns.namespace("image_dither").class_("Dither", cg.Component)
+
+DEPENDENCIES = ["esp32", "psram"]
 AUTO_LOAD = ["camera", "select", "switch"]
 
 # ------------------------------------------------------------------ namespace
@@ -80,6 +82,16 @@ CAMERA = cv.Schema({
 
 
 def validate_sources(config):
+    if config["local_preview"]:
+        if not config.get("internal") or "on_image" in config:
+            raise cv.Invalid("local_preview requires internal: true and no JPEG on_image")
+        if "server_id" in config or "dither_id" in config:
+            raise cv.Invalid("local_preview does not use a server or dither")
+    else:
+        config = cv.Schema({
+            cv.GenerateID("dither_id"): cv.use_id(Dither),
+            cv.GenerateID("server_id"): cv.use_id(Server),
+        }, extra=cv.ALLOW_EXTRA)(config)
     sources = config["cameras"]
     if len(sources) == 2:
         a, b = sources
@@ -93,7 +105,7 @@ def validate_controls(config):
     full = fv.full_config.get()
     for platform, key, required in (
         ("switch", "camera_switch", len(config["cameras"]) == 2),
-        ("select", "output_mode", True),
+        ("select", "output_mode", not config["local_preview"]),
     ):
         count = int(key in config) + sum(
             item.get("platform") == "usbuvc_custom"
@@ -118,8 +130,9 @@ CONFIG_SCHEMA = cv.All(
                 cv.Optional("initial_option", default=MODES[0]): cv.one_of(*MODES),
             }),
             cv.Optional("camera_switch"): switch_core.switch_schema(Source),
-            cv.GenerateID("dither_id"): cv.use_id(Dither),
-            cv.GenerateID("server_id"): cv.use_id(Server),
+            cv.Optional("local_preview", default=False): cv.boolean,
+            cv.Optional("dither_id"): cv.string,
+            cv.Optional("server_id"): cv.string,
             cv.Optional("jpeg_quality", default=70): cv.int_range(min=1, max=100),
             cv.Optional("resolution", default="480X320"): cv.one_of("480X320"),
             cv.Optional(CONF_FPS, default=0): cv.int_range(min=0, max=60),
@@ -205,9 +218,12 @@ async def to_code(config):
                               camera["uvc_stream_index"], camera["address"]))
     if "output_mode" in config:
         await register_output_mode(var, config["output_mode"])
-    dither = await cg.get_variable(config["dither_id"])
-    server = await cg.get_variable(config["server_id"])
-    cg.add(var.configure(dither, server, config["jpeg_quality"]))
+    if config["local_preview"]:
+        cg.add_define("USE_UVC_LOCAL_PREVIEW")
+    else:
+        dither = await cg.get_variable(config["dither_id"])
+        server = await cg.get_variable(config["server_id"])
+        cg.add(var.configure(dither, server, config["jpeg_quality"]))
     cg.add(var.set_resolution(480, 320))
     cg.add(var.set_fps(config[CONF_FPS]))
 
